@@ -1409,7 +1409,17 @@ var body: some View {
                     sectionHint("下滑查看更多")
                     recordsList
                 }
+                // 宽度钉在「滚动内容」这一层，不是钉在根上。
+                // 钉根只把外壳压成 402，里面的 ScrollView 仍按内容的理想宽度长到 422，
+                // 于是最后那格和黑卡照样从右边溢出去 20 点 —— 之前两版都栽在这儿。
+                .frame(width: YJLayout.screenWidth, alignment: .leading)
+                .background(GeometryReader { g in
+                    Color.clear.onAppear {
+                        NSLog("[YJ] scroll content w=%.1f", g.size.width)
+                    }
+                })
             }
+            .frame(width: YJLayout.screenWidth)
         }
         // 这一页的对象一直比屏幕宽：内容被居中铺出去，两边各裁掉三四十点，
         // 「证据」的言字旁和左上那颗返回钮常年少一块。
