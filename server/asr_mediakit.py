@@ -7,12 +7,17 @@
 
 （占位符不要自己加引号，服务端会用 shlex 转义。）
 
-两条路，先走云端，走不通再走本机离线：
+本机离线两条路，先 SenseVoice 再 whisper.cpp：
 
-1. mediakit asr-subtitles —— 带说话人分离，但只认环境变量里的令牌，
-   而那份令牌活不过十几分钟（过期症状是「申请上传地址响应缺少 result」）。
-2. whisper.cpp 本机离线 —— 不需要任何凭证、不花钱、不联网，
-   代价是没有说话人分离（全部记成一个人）。
+1. SenseVoice-Small（魔搭 iic/SenseVoiceSmall 的 ONNX 版，int8 229MB）——
+   非自回归结构，比 whisper-small 快 5 倍以上，中文通话错字少一档，
+   自带标点与数字规整。跑在 sherpa-onnx 上，和 diar.py 的 CAM++ 同一个
+   运行时，不用装 PyTorch，2GB 小机器也不会 OOM。
+   时间码靠 silero VAD 切句拿到，一句一段；说话人仍由 diar.py 后置覆盖。
+2. whisper.cpp —— 模型齐了才走，作为没装 SenseVoice 时的老兜底，
+   没有说话人分离（全部记成一个人）。
+
+云端 mediakit 那条路排在前面，令牌死了立刻落本机，不空等。
 
 产出格式和后端 _run_command 约定一致：
 
@@ -24,10 +29,12 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import wave
 from pathlib import Path
 
 CLI = "mediakit-cli"
@@ -37,6 +44,14 @@ POLL_TIMEOUT = 900
 # 离线识别的落地目录（ffmpeg + whisper-cli + 模型都放这儿）
 LOCAL_DIR = Path(os.environ.get("YJ_ASR_LOCAL_DIR", r"C:\Users\Administrator\Doubao\tools\asr-local"))
 LOCAL_MODEL = os.environ.get("YJ_ASR_LOCAL_MODEL", "ggml-small.bin")
+
+# SenseVoice（魔搭 iic/SenseVoiceSmall 的 ONNX 导出）与切句用的 silero VAD。
+# 模型不在就跳过这一级，落到 whisper；两个都不在才算本机没装齐。
+SV_DIR = Path(os.environ.get("YJ_ASR_SV_DIR", "/opt/youju/models/sense-voice"))
+SV_MODEL = SV_DIR / os.environ.get("YJ_ASR_SV_MODEL", "model.int8.onnx")
+SV_TOKENS = SV_DIR / "tokens.txt"
+SV_VAD = Path(os.environ.get("YJ_ASR_VAD_MODEL", "/opt/youju/models/silero_vad.onnx"))
+SV_LANG = os.environ.get("YJ_ASR_SV_LANG", "zh")
 
 # 令牌超过这个岁数就别去云端碰运气了，直接走本机
 TOKEN_MAX_AGE = 300
@@ -139,46 +154,157 @@ def via_mediakit(audio):
     }
 
 
-# ----------------------------------------------------------------- 本机：whisper.cpp
+# ----------------------------------------------------------------- 公用：转码
 
 
-def _find_local():
-    ffmpeg = None
-    for cand in LOCAL_DIR.rglob("ffmpeg.exe"):
-        ffmpeg = cand
-        break
-    if ffmpeg is None:
-        for cand in LOCAL_DIR.rglob("ffmpeg"):
-            ffmpeg = cand
-            break
-    whisper = None
-    for name in ("whisper-cli.exe", "whisper-cli", "main.exe", "main"):
+def _find_ffmpeg():
+    """系统装了就用系统的，没装再去离线目录里翻（老的 Windows 部署）。"""
+    found = shutil.which("ffmpeg")
+    if found:
+        return Path(found)
+    for name in ("ffmpeg.exe", "ffmpeg"):
         for cand in LOCAL_DIR.rglob(name):
-            whisper = cand
-            break
-        if whisper:
-            break
-    model = LOCAL_DIR / LOCAL_MODEL
-    return ffmpeg, whisper, model
+            return cand
+    return None
 
 
-def via_local(audio):
-    ffmpeg, whisper, model = _find_local()
-    missing = [n for n, v in (("ffmpeg", ffmpeg), ("whisper-cli", whisper),
-                              (LOCAL_MODEL, model if model.exists() else None)) if not v]
-    if missing:
-        raise RuntimeError("本机离线识别没装齐，缺：%s（目录 %s）" % ("、".join(missing), LOCAL_DIR))
-
-    work = Path(tempfile.mkdtemp(prefix="yj-local-"))
-    wav = work / "16k.wav"
+def _to_wav16k(audio, work):
+    """统一转成 16k 单声道 PCM。
+    电话录音多是 8k 窄带，不重采样直接喂模型会掉一大截准确率。"""
+    ffmpeg = _find_ffmpeg()
+    if ffmpeg is None:
+        raise RuntimeError("找不到 ffmpeg（apt install ffmpeg）")
+    wav = Path(work) / "16k.wav"
     _run([str(ffmpeg), "-hide_banner", "-loglevel", "error", "-y",
           "-i", str(audio), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
          600, what="ffmpeg 转码")
+    return wav
+
+
+def _read_16k(path):
+    import numpy as np
+    with wave.open(str(path), "rb") as f:
+        if f.getnchannels() != 1 or f.getsampwidth() != 2 or f.getframerate() != 16000:
+            raise RuntimeError("转码结果不是 16k 单声道 pcm16")
+        raw = f.readframes(f.getnframes())
+    return np.frombuffer(raw, dtype=np.int16).astype("float32") / 32768.0
+
+
+def _has_words(text):
+    """去掉标点、空白、特殊 token 之后还有字，才算一句话。"""
+    for ch in text:
+        if ch.isalnum() or "\u4e00" <= ch <= "\u9fff":
+            return True
+    return False
+
+
+# ----------------------------------------------------------------- 本机：SenseVoice
+
+
+def _sv_check():
+    missing = [str(p) for p in (SV_MODEL, SV_TOKENS, SV_VAD) if not p.exists()]
+    if missing:
+        raise RuntimeError("SenseVoice 模型没装齐，缺：%s（跑 tools/fetch-asr-models.sh 下载）"
+                           % "、".join(missing))
+    try:
+        import sherpa_onnx  # noqa: F401
+    except Exception as exc:
+        raise RuntimeError("没装 sherpa-onnx（pip install sherpa-onnx）：%s" % exc)
+
+
+def via_sensevoice(audio):
+    _sv_check()
+    import sherpa_onnx
+
+    threads = max(1, min(4, os.cpu_count() or 2))
+    # 魔搭 iic/SenseVoiceSmall 的 ONNX 导出，走 sherpa-onnx，和声纹同一套运行时
+    rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=str(SV_MODEL), tokens=str(SV_TOKENS), num_threads=threads,
+        use_itn=True, language=SV_LANG, debug=False,
+    )
+
+    cfg = sherpa_onnx.VadModelConfig()
+    cfg.silero_vad.model = str(SV_VAD)
+    cfg.silero_vad.threshold = 0.5
+    # 0.55 秒的停顿才算断句：电话里换气很短，设太小会把一句话剁成三段
+    cfg.silero_vad.min_silence_duration = 0.55
+    cfg.silero_vad.min_speech_duration = 0.25
+    cfg.silero_vad.max_speech_duration = 20
+    cfg.sample_rate = 16000
+    cfg.num_threads = max(1, min(2, threads))
+    vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=60)
+
+    work = Path(tempfile.mkdtemp(prefix="yj-sv-"))
+    samples = _read_16k(_to_wav16k(audio, work))
+    window = cfg.silero_vad.window_size
+
+    segments = []
+
+    def drain():
+        """VAD 里攒够一段就立刻识别掉，不把整段音频的样本一起堆在内存里。
+        一小时的录音按 16k float32 算是 230MB，小机器扛不住。"""
+        while not vad.empty():
+            piece = vad.front
+            start = piece.start / 16000.0
+            end = start + len(piece.samples) / 16000.0
+            stream = rec.create_stream()
+            stream.accept_waveform(16000, piece.samples)
+            rec.decode_stream(stream)
+            text = (stream.result.text or "").strip()
+            vad.pop()
+            # SenseVoice 对纯噪声会给一个孤零零的句号，那不是话，别写进证据
+            if not _has_words(text):
+                continue
+            segments.append({
+                "start": round(start, 2),
+                "end": round(end, 2),
+                # 一句一段；说话人交给 diar.py 用声纹重标，这里不猜
+                "speaker": "1",
+                "text": text,
+            })
+
+    # 必须按 window_size 一块一块喂。整段一次性 accept_waveform 只认得出尾巴
+    # 那一小截，前面全当静音丢掉——实测 5.6 秒音频只出 0.34 秒的结果。
+    for i in range(0, len(samples), window):
+        vad.accept_waveform(samples[i:i + window])
+        drain()
+    vad.flush()
+    drain()
+
+    if not segments:
+        raise RuntimeError("SenseVoice 0 句，这段音频没有人声")
+    return {
+        "engine": "local/sensevoice",
+        "duration": segments[-1]["end"],
+        "segments": segments,
+    }
+
+
+# ----------------------------------------------------------------- 本机：whisper.cpp
+
+
+def _find_whisper():
+    for name in ("whisper-cli.exe", "whisper-cli", "main.exe", "main"):
+        for cand in LOCAL_DIR.rglob(name):
+            return cand
+    return None
+
+
+def via_whisper(audio):
+    whisper = _find_whisper()
+    model = LOCAL_DIR / LOCAL_MODEL
+    missing = [n for n, v in (("whisper-cli", whisper),
+                              (LOCAL_MODEL, model if model.exists() else None)) if not v]
+    if missing:
+        raise RuntimeError("whisper.cpp 没装齐，缺：%s（目录 %s）" % ("、".join(missing), LOCAL_DIR))
+
+    work = Path(tempfile.mkdtemp(prefix="yj-local-"))
+    wav = _to_wav16k(audio, work)
 
     base = work / "asr"
     # 不加 -nt：加了之后 whisper 会把整段并成 30 秒一条，时间码全废。
     # -ml 24 让长句按标点再切开，输出更接近「一句一行」。
-    # whisper.cpp 默认只用 4 个线程，这台是 4 核 8 线程，给满能省一截时间。
+    # whisper.cpp 默认只用 4 个线程，给满能省一截时间。
     threads = str(min(8, os.cpu_count() or 4))
     _run([str(whisper), "-m", str(model), "-f", str(wav), "-t", threads,
           "-l", "zh", "-oj", "-of", str(base), "-ml", "24"], 1800, what="whisper")
@@ -206,6 +332,22 @@ def via_local(audio):
     }
 
 
+def via_local(audio):
+    """本机两个引擎依次试。SenseVoice 是主力，whisper 只做没装 SenseVoice 时的兜底。
+    两个都挂就把两边的说法都带上，别让日志只剩一句没头没尾的报错。"""
+    errors = []
+    try:
+        return via_sensevoice(audio)
+    except Exception as exc:
+        errors.append("SenseVoice：%s" % exc)
+        print("SenseVoice 不可用，试 whisper：%s" % exc, file=sys.stderr)
+    try:
+        return via_whisper(audio)
+    except Exception as exc:
+        errors.append("whisper：%s" % exc)
+    raise RuntimeError("本机离线识别两条路都没成。%s" % "；".join(errors))
+
+
 # ----------------------------------------------------------------- 入口
 
 
@@ -219,34 +361,51 @@ def main():
     if Path(audio).stat().st_size == 0:
         raise SystemExit("音频是空文件：%s" % audio)
 
+    # 服务端按用户的选择传下来：local 只走本机，cloud 只走云端，auto 才自动挑。
+    # 默认 auto，老的 .env 和服务端不传这个变量时行为和以前一样。
+    mode = (os.environ.get("YJ_ASR_MODE") or "auto").strip().lower()
+    if mode not in ("auto", "local", "cloud"):
+        print("不认识的 YJ_ASR_MODE=%s，按 auto 处理" % mode, file=sys.stderr)
+        mode = "auto"
+
     token_age = _apply_token()
 
     payload = None
     cloud_error = ""
-    # 令牌过期了还去提交，要白等两分钟退避才轮到本机；直接走本机更快。
-    stale = token_age is None or token_age > TOKEN_MAX_AGE
-    force_local = os.environ.get("YJ_ASR_FORCE_LOCAL") == "1"
-    if stale and not force_local:
-        print("云端令牌已过期（%s 秒前），直接走本机离线"
-              % (int(token_age) if token_age is not None else "无"), file=sys.stderr)
 
-    if not force_local and not stale:
-        try:
-            payload = via_mediakit(audio)
-        except Exception as exc:
-            cloud_error = str(exc)
-            print("云端转写走不通，改用本机离线：%s" % cloud_error, file=sys.stderr)
+    if mode == "local":
+        # 用户选了本机：云端一次都不碰
+        payload = via_local(audio)
+    elif mode == "cloud":
+        # 用户选了云端：不走本机兜底。既然已经明确接受上传，转到本机
+        # 等于擅自改了这段音频的处理方式，宁可失败让人看见。
+        payload = via_mediakit(audio)
+    else:
+        # 令牌过期了还去提交，要白等两分钟退避才轮到本机；直接走本机更快。
+        stale = token_age is None or token_age > TOKEN_MAX_AGE
+        force_local = os.environ.get("YJ_ASR_FORCE_LOCAL") == "1"
+        if stale and not force_local:
+            print("云端令牌已过期（%s 秒前），直接走本机离线"
+                  % (int(token_age) if token_age is not None else "无"), file=sys.stderr)
 
-    if payload is None:
-        try:
-            payload = via_local(audio)
-        except Exception as exc:
-            if cloud_error:
-                raise SystemExit("云端与本机都失败。云端：%s；本机：%s" % (cloud_error, exc))
-            raise
+        if not force_local and not stale:
+            try:
+                payload = via_mediakit(audio)
+            except Exception as exc:
+                cloud_error = str(exc)
+                print("云端转写走不通，改用本机离线：%s" % cloud_error, file=sys.stderr)
+
+        if payload is None:
+            try:
+                payload = via_local(audio)
+            except Exception as exc:
+                if cloud_error:
+                    raise SystemExit("云端与本机都失败。云端：%s；本机：%s" % (cloud_error, exc))
+                raise
 
     Path(out).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    print("ok %d 段 %.1fs（%s）" % (len(payload["segments"]), payload["duration"], payload["engine"]))
+    print("ok %d 段 %.1fs（%s，mode=%s）"
+          % (len(payload["segments"]), payload["duration"], payload["engine"], mode))
 
 
 if __name__ == "__main__":

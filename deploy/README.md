@@ -7,6 +7,8 @@
 ```
 server/app.py                  接口：转写 / 抽事实 / 渲染 PDF
 server/auth.py                 鉴权与限流
+server/diar.py                 说话人分离（CAM++ 声纹，app.py 必须 import）
+server/asr_mediakit.py         识别适配器：云端优先，本机 SenseVoice 兜底
 server/rules.py                规则加载
 server/llm.py                  可选的 LLM 兜底（不配就是纯规则）
 server/pdf_render.py           两页 PDF 排版
@@ -15,10 +17,14 @@ server/fonts/YJSerif.ttf       正文宋体（13MB）
 server/fonts/YJSans.ttf        标题黑体（9.5MB）
 server/fonts/LICENSE.md        字体授权
 server/requirements.txt
+tools/fetch-asr-models.sh      下离线模型（装的时候用一次）
 ```
 
 合计约 31MB，其中 30MB 是中文字体。字体不能省：没有它 PDF 里的中文会是方框，
 `pdf_render.py` 会直接报「服务端缺少中文字体文件」。
+
+模型另算：SenseVoice 229MB + silero VAD 2MB，落在 `/opt/youju/models`，
+由 `install.sh` 第 4 步自动下，下不下来只影响离线识别，不影响服务启动。
 
 ## 环境
 
@@ -26,8 +32,8 @@ server/requirements.txt
 |---|---|---|
 | 系统 | Ubuntu 22.04 / 24.04，Debian 12 | 别的发行版也行，路径自己改 |
 | Python | 3.11+ | 只用标准库 + 下表几个包 |
-| 内存 | 1GB 起 | 纯规则抽事实 + PDF 渲染很轻 |
-| 硬盘 | 2GB 起 | 装完约 200MB，转写临时文件按录音大小算 |
+| 内存 | 2GB 起 | 本机 SenseVoice 识别峰值实测 365MB；1GB 机器只够跑纯规则与 PDF |
+| 硬盘 | 2GB 起 | 装完约 200MB，模型 231MB，转写临时文件按录音大小算 |
 | nginx | 任意现行版本 | 反向代理 + HTTPS |
 | ffmpeg | 建议装 | 识别引擎要转码时用 |
 

@@ -9,3 +9,7 @@ fonttools>=4.40
 
 # 声纹分人（CAM++ 28MB，ONNX 运行时，不装 PyTorch）。
 sherpa-onnx>=2.0
+
+# 声纹和 VAD 都按 numpy 数组进出。sherpa-onnx 自己不声明这个依赖，
+# 干净虚拟环境里只装上面几个会 import numpy 失败，diar 直接起不来。
+numpy>=1.24

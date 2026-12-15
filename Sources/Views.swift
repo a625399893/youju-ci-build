@@ -513,26 +513,29 @@ private struct BottomNav: View {
         HStack(spacing: 0) {
             slot(glyph: .mic, title: "录音", isOn: active == .record, action: onRecord)
 
+            // 导入是这一条里的主动作，但字号不能被它撑大：
+            // 白胶囊只包图标，「导入」两个字跟左右两格一样落在图标下面。
             Button(action: onImport) {
-                HStack(spacing: 6) {
-                    NavGlyph(kind: .tray)
-                        .frame(width: 15, height: 15)
+                VStack(spacing: 3.5) {
+                    ZStack {
+                        Capsule(style: .continuous)
+                            .fill(Color.white)
+                            .frame(width: 42, height: 24)
+                            .shadow(color: .black.opacity(0.30), radius: 7, y: 2)
+                        NavGlyph(kind: .tray)
+                            .frame(width: 15, height: 15)
+                            .foregroundColor(Color.yjInkDeep)
+                    }
+                    .frame(height: 24)
                     Text("导入")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .tracking(0.6)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .tracking(0.5)
+                        .foregroundColor(Color.white.opacity(0.92))
                 }
-                .foregroundColor(Color.yjInkDeep)
-                .padding(.horizontal, 13)
-                .frame(height: 38)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.white)
-                        .shadow(color: .black.opacity(0.30), radius: 8, y: 3)
-                )
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(PressStyle(scale: 0.93))
-            .frame(maxWidth: .infinity)
-            .offset(y: -11)
             .accessibilityLabel("导入录音")
 
             slot(glyph: .box, title: "证据", isOn: active == .evidence, action: onEvidence)
@@ -2832,19 +2835,24 @@ struct TranscriptView: View {
                                 : "\(max(state.speakerCount, state.diarClusters.count)) 人"))
             }
 
-            // 这份稿子是谁转的，得写在这儿。
-            // 「本机识别」= 音频根本没离开这台手机；「电脑云端」= 走的是你自己起的服务，能分人。
-            // 两种情况出来的东西不一样，含糊成「已识别」就是在骗用户。
+            // 这份稿子是谁转的，得写在这儿。三种去处不能混成一句：
+            // 「本机识别」= 音频没离开这台手机；「电脑离线」= 只到你自己的服务器；
+            // 「电脑云端」= 服务器又把它交给了云服务商 —— 这条对举证最要命，
+            // 含糊成「已识别」就是在骗用户。
             if let engine = state.doc?.transcriptEngine {
                 HStack(spacing: 5) {
-                    Image(systemName: engine.contains("本机") ? "iphone" : "desktopcomputer")
+                    Image(systemName: engine.contains("本机")
+                          ? "iphone"
+                          : (engine.contains("云端") ? "cloud" : "desktopcomputer"))
                         .font(.system(size: 9.5))
                     Text(engine.contains("本机")
                          ? "逐字稿来源：\(engine) · 音频没有离开这台手机"
-                         : "逐字稿来源：\(engine)")
+                         : engine.contains("云端")
+                            ? "逐字稿来源：\(engine) · 这一段音频已交由云端服务处理"
+                            : "逐字稿来源：\(engine) · 音频只在你的服务器上处理")
                 }
                 .font(.system(size: 10.5))
-                .foregroundColor(.yjMuted)
+                .foregroundColor(engine.contains("云端") ? .yjSeal.opacity(0.92) : .yjMuted)
                 .padding(.top, 8)
             }
 
@@ -4536,6 +4544,15 @@ struct SettingsSheet: View {
         }
     }
 
+    /// 「上传云端」这一项这台服务器认不认。没问到就先放开 ——
+    /// 老服务端没有 asr_modes 字段，一律关掉会让用户以为功能凭空没了；
+    /// 真不认的话，选了会看到服务端回的 400 原文，不至于闷着。
+    private func cloudSelectable(_ mode: ServerAsrMode) -> Bool {
+        guard mode == .cloud else { return true }
+        guard let modes = state.serverAsrModes, !modes.isEmpty else { return true }
+        return modes.contains("cloud")
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -4617,6 +4634,54 @@ struct SettingsSheet: View {
                     Text("识别方式")
                 } footer: {
                     Text("选一次就记住了，之后每段录音都照这个走，不再每次问。手机那条一分钱不花，但分不出谁在说话；走服务器要花钱，具体哪种由服务端自己报，App 不替它猜。不管选哪条，录音都只在你点头之后才传出去。")
+                }
+
+                // 只有会走到服务器时这一组才有意义：音频根本不传出去，
+                // 谈「服务器上怎么算」是空的。
+                if state.recognitionMode.touchesServer {
+                    Section {
+                        ForEach(ServerAsrMode.allCases) { mode in
+                            Button {
+                                guard cloudSelectable(mode) else { return }
+                                state.setServerAsrMode(mode)
+                            } label: {
+                                HStack(alignment: .top, spacing: 9) {
+                                    Image(systemName: state.serverAsrMode == mode ? "largecircle.fill.circle" : "circle")
+                                        .font(.system(size: 14))
+                                        .foregroundColor(state.serverAsrMode == mode ? .yjSeal : .yjMuted)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(mode.title)
+                                                .font(.system(size: 13.5))
+                                                .foregroundColor(.yjInk)
+                                            if mode.sendsOut {
+                                                Text("音频出机器")
+                                                    .font(.system(size: 10))
+                                                    .foregroundColor(.yjSeal)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 3)
+                                                            .stroke(Color.yjSeal.opacity(0.45), lineWidth: 0.7)
+                                                    )
+                                            }
+                                        }
+                                        Text(cloudSelectable(mode) ? mode.note : "这台服务器没接云端，选不了。")
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(.yjMuted)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(cloudSelectable(mode) ? 1 : 0.45)
+                        }
+                    } header: {
+                        Text("服务器怎么算")
+                    } footer: {
+                        Text("这一组只管「录音到了服务器之后」。选「只在服务器上算」，音频就停在你自己的机器上；选「上传云端」，它还要再交给一家云服务商 —— 拿这份材料去举证时，这一层得写进说明里。改完只管下一段，已经传出去的收不回来。")
+                    }
                 }
 
                 Section {

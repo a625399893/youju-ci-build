@@ -110,12 +110,14 @@ def _purge_old_jobs():
             pass
 
 
-def _new_task(scene):
+def _new_task(scene, asr_mode="auto"):
     _purge_old_jobs()
     task_id = uuid.uuid4().hex[:16]
     TASKS[task_id] = {
         "status": "queued",
         "scene": scene,
+        # 用户选的识别方式：local 只在本机算，cloud 上传云端，auto 由服务端挑
+        "asr_mode": asr_mode,
         "duration": 0.0,
         "segments": [],
         "facts": [],
@@ -149,7 +151,7 @@ def _shell_quote(path: str) -> str:
     return shlex.quote(path)
 
 
-def _run_command(audio_path):
+def _run_command(audio_path, mode="auto"):
     template = os.environ.get("YJ_ASR_CMD")
     if not template:
         raise RuntimeError("未配置 ASR 引擎：设置 YJ_ASR_CMD 或 YJ_ASR_FIXTURE")
@@ -159,7 +161,11 @@ def _run_command(audio_path):
     # 路径里可能有空格和中文，统一转义；命令模板里不要自己加引号
     cmd = (template.replace("{audio}", _shell_quote(str(audio_path)))
                  .replace("{out}", _shell_quote(str(out_path))))
-    proc = subprocess.run(cmd, shell=True, capture_output=True, timeout=1800)
+    # 用户的选择靠环境变量递给引擎：音频本身不能带标记，
+    # 又不该为这一个字段改命令模板的占位符约定。
+    env = os.environ.copy()
+    env["YJ_ASR_MODE"] = mode
+    proc = subprocess.run(cmd, shell=True, capture_output=True, timeout=1800, env=env)
     if proc.returncode != 0:
         # 失败时把命令、退出码、stdout/stderr 一起落一份，别只留一句「失败：2」；
         # 音频也留一份副本，事后能拿原文件复跑定位，不用再麻烦用户重录。
@@ -213,10 +219,10 @@ def _speaker_id(raw):
     return "2"
 
 
-def _transcribe(audio_path):
+def _transcribe(audio_path, mode="auto"):
     """跑 ASR。命令模式优先，演示模式兜底。"""
     if os.environ.get("YJ_ASR_CMD"):
-        return _run_command(audio_path)
+        return _run_command(audio_path, mode)
     return _run_fixture()
 
 
@@ -225,7 +231,8 @@ async def _process(task_id, audio_path):
     job["status"] = "running"
     _save_job(task_id)
     try:
-        segs, duration, asr_engine = await asyncio.to_thread(_transcribe, audio_path)
+        segs, duration, asr_engine = await asyncio.to_thread(
+            _transcribe, audio_path, job.get("asr_mode") or "auto")
 
         # speaker 归一：1 / 0 / 本人 / SPEAKER_00 都算本人，SPEAKER_01 起往后依次编号
         clean = []
@@ -292,12 +299,26 @@ def _safe_name(raw: str) -> str:
     return name[:80]
 
 
+ASR_MODES = ("auto", "local", "cloud")
+
+
+def _check_mode(raw):
+    """用户选的识别方式。不认识的直接 400，别猜一个替用户决定 ——
+    猜成 cloud 等于擅自把录音传出去，猜成 local 又可能让他以为走了云端。"""
+    mode = str(raw or "auto").strip().lower()
+    if mode not in ASR_MODES:
+        raise HTTPException(400, "未知识别方式 %s，只能是 %s" % (raw, "/".join(ASR_MODES)))
+    return mode
+
+
 @app.post("/v1/transcribe", dependencies=[Depends(auth.require_key), Depends(auth.throttle)])
-async def transcribe(file: UploadFile = File(...), scene: str = Form("salary")):
+async def transcribe(file: UploadFile = File(...), scene: str = Form("salary"),
+                     asr_mode: str = Form("auto")):
     if scene not in rules.SCENES:
         raise HTTPException(400, "未知场景 %s" % scene)
+    asr_mode = _check_mode(asr_mode)
 
-    task_id = _new_task(scene)
+    task_id = _new_task(scene, asr_mode)
     dest_dir = UPLOADS / task_id
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / _safe_name(file.filename or "audio.bin")
@@ -335,6 +356,7 @@ async def transcribe_init(payload: dict):
     scene = payload.get("scene", "salary")
     if scene not in rules.SCENES:
         raise HTTPException(400, "未知场景 %s" % scene)
+    asr_mode = _check_mode(payload.get("asr_mode"))
 
     upload_id = uuid.uuid4().hex[:16]
     dest_dir = UPLOADS / upload_id
@@ -344,6 +366,7 @@ async def transcribe_init(payload: dict):
         "size": int(payload.get("size", 0)),
         "parts": int(payload.get("parts", 0)),
         "scene": scene,
+        "asr_mode": asr_mode,
         "received": [],
     }
     return {"upload_id": upload_id}
@@ -379,7 +402,7 @@ async def transcribe_commit(upload_id: str):
         missing = [i for i in range(expect) if i not in meta["received"]]
         raise HTTPException(400, "缺分片：%s" % ",".join(map(str, missing[:20])))
 
-    task_id = _new_task(meta["scene"])
+    task_id = _new_task(meta["scene"], meta.get("asr_mode") or "auto")
     src_dir = UPLOADS / upload_id
     dest_dir = UPLOADS / task_id
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -423,6 +446,10 @@ async def get_task(task_id: str):
         "duration": job["duration"],
         "segments": job["segments"],
         "diar": job.get("diar") or {"mode": "off"},
+        # 这份稿子怎么来的要交代清楚：本机算的、传上云算的，
+        # 在「证据」这件事上不是一回事，客户端得写进材料。
+        "asr_engine": job.get("asr_engine"),
+        "asr_mode": job.get("asr_mode") or "auto",
     }
     if job["status"] == "failed":
         body["error"] = job.get("error")
@@ -490,12 +517,13 @@ def _asr_cost():
     explicit = (os.environ.get("YJ_ASR_COST") or "").strip().lower()
     if explicit in ("free", "paid", "none"):
         return explicit
-    cmd = os.environ.get("YJ_ASR_CMD") or ""
+    cmd = (os.environ.get("YJ_ASR_CMD") or "").lower()
     if not cmd:
         return "none"
-    # 没显式交代时：命令里是 whisper 这类本机模型按免费算，
-    # 其余基本都指向云 API，按收费算。把收费说成免费是错得最贵的那种。
-    return "free" if "whisper" in cmd.lower() else "paid"
+    # 没显式交代时：命令里是本机跑的模型（whisper.cpp、SenseVoice、
+    # 或者调起 asr_mediakit.py 这个本机适配器）都按免费算，其余基本指向
+    # 云 API，按收费算。把收费说成免费是错得最贵的那种。
+    return "free" if any(k in cmd for k in ("whisper", "sensevoice", "sherpa", "asr_mediakit")) else "paid"
 
 
 @app.get("/healthz")
@@ -505,6 +533,8 @@ async def healthz():
         "scenes": list(rules.SCENES),
         "asr": "command" if os.environ.get("YJ_ASR_CMD") else ("fixture" if os.environ.get("YJ_ASR_FIXTURE") else "none"),
         "asr_cost": _asr_cost(),
+        # 客户端据此决定「云端识别」那一项给不给选
+        "asr_modes": list(ASR_MODES),
         "auth": "key" if os.environ.get("YJ_API_KEY") else "loopback-only",
         "diar": diar.status(),
         "llm": "on" if llm.available() else "off",

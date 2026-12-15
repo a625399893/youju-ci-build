@@ -92,12 +92,12 @@ enum BackendConfig {
 
     static var isConfigured: Bool { baseURL != nil }
 
-    /// 问一句服务端：这台机器识别一次要不要花钱。
+    /// 问一句服务端：这台机器识别一次要不要花钱，以及收不收「云端」这个选择。
     ///
     /// 界面上的「不花钱 / 会计费」必须由服务端说，不能由 App 猜 ——
     /// 那边换个引擎、接了付费 API，重发一个包才能改对，那就来不及了。
     /// 问不到就抛出去，界面按「可能花钱」写。
-    static func fetchAsrCost() async throws -> String {
+    static func fetchHealth() async throws -> ServerHealth {
         guard let base = baseURL else { throw BackendError.badScheme }
         var request = BackendConfig.request(base.appendingPathComponent("healthz"))
         request.timeoutInterval = 6
@@ -109,8 +109,18 @@ enum BackendConfig {
               let cost = obj["asr_cost"] as? String else {
             throw BackendError.server("服务端没报 asr_cost")
         }
-        return cost
+        // 老版本服务端没有这个字段，按「只认 auto」处理，
+        // 界面上「上传云端」那一项就不该给选。
+        return ServerHealth(cost: cost, modes: (obj["asr_modes"] as? [String]) ?? ["auto"])
     }
+}
+
+/// `/healthz` 里跟「识别怎么走」有关的那几项。
+struct ServerHealth {
+    let cost: String
+    /// 服务端认得哪几种 asr_mode。不含 cloud 就是没接云端，
+    /// 界面要把那一项关掉，别让用户选了才收到 400。
+    let modes: [String]
 }
 
 enum BackendError: LocalizedError {
@@ -350,7 +360,9 @@ struct RemoteTranscriber: Transcribing {
             "file_name": filename,
             "size": size,
             "parts": parts,
-            "scene": scene.rawValue
+            "scene": scene.rawValue,
+            // 用户选的「服务器怎么算」，跟着这次上传一起交代给服务端
+            "asr_mode": ServerAsrMode.current.rawValue
         ])
 
         let (data, response) = try await upload(request)
@@ -382,7 +394,9 @@ struct RemoteTranscriber: Transcribing {
         var request = BackendConfig.request(baseURL.appendingPathComponent("v1/transcribe"))
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.httpBody = HTTP.multipart(boundary: boundary, data: data, filename: filename, fields: ["scene": scene.rawValue])
+        request.httpBody = HTTP.multipart(boundary: boundary, data: data, filename: filename,
+                                          fields: ["scene": scene.rawValue,
+                                                   "asr_mode": ServerAsrMode.current.rawValue])
 
         let (body, response) = try await upload(request)
         try HTTP.check(response, body)
@@ -442,13 +456,14 @@ struct RemoteTranscriber: Transcribing {
     }
 
     /// 服务端报的是通道名，用户看到的是「这份稿子怎么来的」。
-    /// 云端能分人、电脑离线不能 —— 这个差别要写进材料，不能只写「已识别」。
+    /// 云端能分人、本机不能；云端意味着音频出了自己那台机器 ——
+    /// 这个差别要写进材料，不能只写「已识别」。
     static func engineLabel(_ raw: String?) -> String {
         switch raw ?? "" {
-        case "mediakit/asr-subtitles": return "电脑云端"
-        case "local/whisper.cpp":      return "电脑离线"
-        case "":                       return "电脑转写"
-        default:                       return raw ?? "电脑转写"
+        case "mediakit/asr-subtitles":          return "电脑云端"
+        case "local/whisper.cpp", "local/sensevoice": return "电脑离线"
+        case "":                                return "电脑转写"
+        default:                                return raw ?? "电脑转写"
         }
     }
 
@@ -636,6 +651,56 @@ struct ResilientTranscriber: Transcribing {
 }
 
 // MARK: - 识别方式
+
+/// 录音到了服务器之后，在哪儿算。
+///
+/// 和 `RecognitionMode` 是两件事：那个管「手机还是服务器」，这个只管「到了服务器之后」。
+/// 分开是因为它们的取舍不一样 —— 前者是隐私，后者还是隐私，但差一层：
+/// 服务器本机算，音频只到你自己的机器；云端算，音频还要再交给一家云服务商。
+enum ServerAsrMode: String, CaseIterable, Identifiable {
+
+    /// 服务端自己挑：云端通就云端，不通就在本机算。
+    case auto
+
+    /// 只在服务器本机算。音频不出这台机器，多长的录音都不额外花钱。
+    case local
+
+    /// 上传给云端识别服务。快，会计费，云厂商技术上能碰到这段音频。
+    case cloud
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto:  return "服务器自己挑"
+        case .local: return "只在服务器上算"
+        case .cloud: return "上传云端算"
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .auto:
+            return "云端通就云端，不通就在服务器上算。省心，但你不一定知道这段录音传没传出去。"
+        case .local:
+            return "音频只到你自己的服务器，不再交给任何第三方。慢一点，长录音也不多花钱。"
+        case .cloud:
+            return "再把录音交给云端。出稿快，会计费；对方法律上能碰到这段音频。需要举证时，这一层要说清楚。"
+        }
+    }
+
+    /// 要不要紧。界面拿它决定写不写那句「已上传云端」。
+    var sendsOut: Bool { self == .cloud }
+
+    private static let key = "yj.server.asr.mode"
+
+    /// 默认「只在服务器上算」：用户填了服务器地址，多半就是为了不上传。
+    /// 让他主动去点「云端」，比默认替他传出去强。
+    static var current: ServerAsrMode {
+        get { UserDefaults.standard.string(forKey: key).flatMap(ServerAsrMode.init(rawValue:)) ?? .local }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+}
 
 /// 这段录音交给谁识别。存在本地，录完就照存的走 —— 用户选一次，以后不用每次再选。
 ///

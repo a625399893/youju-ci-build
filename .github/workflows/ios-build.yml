@@ -128,10 +128,10 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           mkdir -p shots
           # 每页单独起一次：启动参数 YJShot 决定落在哪一页，截图要的是稳定画面
-          for shot in splash home homepending importing transcript facts evidence history; do
+          for shot in splash home homepending importing transcript facts evidence history settings; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
-            sleep 5
+            sleep 9
             xcrun simctl io "$UDID" screenshot "shots/$shot.png"
             echo "截了 $shot"
           done
@@ -141,7 +141,7 @@ jobs:
           for shot in home evidence; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
-            sleep 5
+            sleep 9
             xcrun simctl io "$UDID" screenshot "shots/dark-$shot.png"
             echo "截了 dark-$shot"
           done

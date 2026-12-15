@@ -13,15 +13,15 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"     # 解包后的 youju-api 根目录
 
 echo "== 1/6 系统包 =="
 apt-get update -qq
-apt-get install -y -qq python3-venv python3-pip nginx ffmpeg ca-certificates >/dev/null
+apt-get install -y -qq python3-venv python3-pip nginx ffmpeg ca-certificates curl >/dev/null
 
 echo "== 2/6 建用户与目录 =="
 id -u youju >/dev/null 2>&1 || useradd --system --home "$APP" --shell /usr/sbin/nologin youju
-mkdir -p "$APP/server/fonts" "$APP/server/data"
+mkdir -p "$APP/server/fonts" "$APP/server/data" "$APP/models"
 
 echo "== 3/6 拷运行时要用的文件 =="
 # 只拷这十几个；tests / fixtures / 备份 / __pycache__ 一律不进服务器
-for f in app.py auth.py llm.py rules.py pdf_render.py extraction-rules.json requirements.txt; do
+for f in app.py auth.py diar.py llm.py rules.py pdf_render.py extraction-rules.json requirements.txt; do
   cp "$HERE/$f" "$APP/server/"
 done
 [ -f "$HERE/asr_mediakit.py" ] && cp "$HERE/asr_mediakit.py" "$APP/server/"
@@ -32,6 +32,18 @@ echo "== 4/6 Python 环境 =="
 python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
 "$APP/venv/bin/pip" install -q -r "$APP/server/requirements.txt"
+
+# 离线识别模型：SenseVoice(229MB) + silero VAD(2MB)。
+# 下不下来都不拦着装：下不了就退到 whisper / 只走云端，服务照常起。
+if [ "${YJ_SKIP_MODELS:-0}" = "1" ]; then
+  echo "   跳过模型下载（YJ_SKIP_MODELS=1）"
+elif [ -f "$HERE/../tools/fetch-asr-models.sh" ]; then
+  echo "== 下载离线识别模型（约 230MB，断了不影响启动）=="
+  bash "$HERE/../tools/fetch-asr-models.sh" "$APP/models" \
+    || echo "   没下成。网络好时补：bash tools/fetch-asr-models.sh $APP/models"
+else
+  echo "   包里头没有 tools/fetch-asr-models.sh，模型需要另行放到 $APP/models"
+fi
 
 echo "== 5/6 配置与 key =="
 if [ -f "$APP/.env" ]; then

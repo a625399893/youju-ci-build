@@ -89,6 +89,14 @@ final class AppState: ObservableObject {
     /// 不硬编码在 App 里 —— 那边换引擎，这里的话不用重发版就能改对。
     @Published var serverAsrCost: String?
 
+    /// 录音到了服务器之后在哪儿算：auto / local / cloud。
+    /// 和 `recognitionMode` 是两回事：那个决定要不要上传，这个决定上传之后还往不往外送。
+    @Published var serverAsrMode: ServerAsrMode = ServerAsrMode.current
+
+    /// 服务端认得哪几种 asr_mode。不含 cloud 说明那台机器没接云端，
+    /// 设置页要把「上传云端」关掉，别让用户点了才收 400。
+    @Published var serverAsrModes: [String]?
+
     /// 转写跑完时用户已经不在等待页上了，结果先放这儿，首页给一条可点的提醒。
     /// 绝不替他换页 —— 他可能正在导入下一段，或者在改上一份的诉求。
     @Published var pendingDoc: EvidenceDoc?
@@ -1062,17 +1070,29 @@ final class AppState: ObservableObject {
         applyBackendConfig()
     }
 
-    /// 服务端自己报的「识别要不要花钱」。问不到就留空，界面按「可能花钱」写。
+    /// 换了「服务器怎么算」。只影响下一次上传，已经传出去的收不回来 ——
+    /// 所以设置页那句话里写的是「以后」。
+    func setServerAsrMode(_ mode: ServerAsrMode) {
+        guard mode != serverAsrMode else { return }
+        serverAsrMode = mode
+        ServerAsrMode.current = mode
+    }
+
+    /// 服务端自己报的「识别要不要花钱」以及收不收云端。
+    /// 问不到就留空，界面按「可能花钱」写。
     func refreshServerCost() async {
         guard BackendConfig.baseURL != nil else {
             serverAsrCost = nil
+            serverAsrModes = nil
             return
         }
-        guard let cost = try? await BackendConfig.fetchAsrCost() else {
+        guard let health = try? await BackendConfig.fetchHealth() else {
             serverAsrCost = nil
+            serverAsrModes = nil
             return
         }
-        serverAsrCost = cost
+        serverAsrCost = health.cost
+        serverAsrModes = health.modes
     }
 
     /// 首页那张卡上点了「用服务器重认」。
