@@ -616,14 +616,14 @@ final class AppState: ObservableObject {
         guard let base = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: ShareInbox.group) else { return }
         let dir = base.appendingPathComponent(ShareInbox.folder, isDirectory: true)
-        guard let files = try? FileManager.default
-            .contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])?
-            .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }),
-              !files.isEmpty else { return }
+        let keys: [URLResourceKey] = [.creationDateKey]
+        guard let raw = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: keys) else { return }
+        let files = raw.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard !files.isEmpty else { return }
 
         // 扩展写文件是异步的，可能只落了半截。多等 0.3 秒再读，比读到一个坏文件强。
-        let newest = files[0]
-        let created = (try? newest.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+        let created = (try? files[0].resourceValues(forKeys: Set(keys)))?.creationDate
             ?? Date.distantPast
         guard Date().timeIntervalSince(created) > 0.3 else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
