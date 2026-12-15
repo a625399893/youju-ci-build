@@ -110,11 +110,17 @@ jobs:
 
       # 编译过了只说明语法对，说明不了「长什么样」。
       # 模拟器可以不签名直接装 App，截图就是真实渲染结果 —— 不用买 Mac，也不用真机。
+      # 截图只是旁证，不是产物。挂在它上面会连带 ipa 一起丢 ——
+      # 之前那次 14 分钟的 job 就死在这一步，ipa 一步没走到。
       - name: 装上模拟器并逐页截图
+        continue-on-error: true
         run: |
+          set -o pipefail
           set -e
-          UDID=$(xcrun simctl list devices available | grep -E "^    iPhone 1[5-8]" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          exec > >(tee -a /tmp/build.log) 2>&1
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "模拟器：$UDID"
+          [ -n "$UDID" ] || { echo "没有可用模拟器，跳过截图"; exit 0; }
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           APP="build/Build/Products/Debug-iphonesimulator/YouJu.app"
