@@ -57,6 +57,9 @@ struct RetryOffer: Identifiable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var step: FlowStep = .home
+    /// 构建机截图时置真。只影响「要不要等入场动画跑完」，
+    /// 截图拍到的是稳定画面，不是什么被隐藏的界面。
+    static let isShot = ProcessInfo.processInfo.arguments.contains("-YJShot")
     @Published var progress: Double = 0
     @Published var statusText: String = "正在转写"
 
@@ -836,6 +839,12 @@ final class AppState: ObservableObject {
             step = .home
             showSettings = true
         default:           step = .home
+        }
+        // 截图黑屏查过一轮：要么 step 被谁拉回首页，要么入场动画没跑完。
+        // 这两句留在日志里，下次黑屏不用再猜。
+        NSLog("[YJ] shot=%@ step=%@", target, String(describing: step))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            NSLog("[YJ] shot=%@ +1.2s step=%@", target, String(describing: self?.step ?? .home))
         }
     }
 

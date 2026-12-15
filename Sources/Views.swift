@@ -622,7 +622,7 @@ struct HomeView: View {
     /// 但摊开在首屏会挤掉真正的按钮，所以给一个能展开的入口。
     @State private var showWhere = false
     /// 进场只跑一次。每次回首页都重播一遍，就成动画片了。
-    @State private var appeared = false
+    @State private var appeared = AppState.isShot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -2999,7 +2999,7 @@ struct StatBox: View {
 @MainActor
 struct FactsView: View {
     @ObservedObject var state: AppState
-    @State private var appeared = false
+    @State private var appeared = AppState.isShot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -3165,7 +3165,7 @@ struct EvidenceView: View {
     @ObservedObject var state: AppState
     @State private var pages: [[SheetBlock]] = []
     /// 预览纸张进场。只跑一次：来回切页时纸张每次都浮一遍，会像在抖。
-    @State private var sheetIn = false
+    @State private var sheetIn = AppState.isShot
     /// 存相册要有回音：这里一没进度、二没弹窗，用户就会连点，相册里堆出一组重复图。
     @State private var savingAlbum = false
     @State private var albumTip: String?
