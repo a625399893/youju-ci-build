@@ -513,25 +513,17 @@ private struct BottomNav: View {
         HStack(spacing: 0) {
             slot(glyph: .mic, title: "录音", isOn: active == .record, action: onRecord)
 
-            // 导入是这一条里的主动作，但字号不能被它撑大：
-            // 白胶囊只包图标，「导入」两个字跟左右两格一样落在图标下面。
+            // 导入是这一条里的主动作，但它不靠底板叫嚷：
+            // 跟左右两格同一基线、同一号图标，只把颜色给满。
             Button(action: onImport) {
                 VStack(spacing: 3.5) {
-                    ZStack {
-                        Capsule(style: .continuous)
-                            .fill(Color.white)
-                            .frame(width: 42, height: 24)
-                            .shadow(color: .black.opacity(0.30), radius: 7, y: 2)
-                        NavGlyph(kind: .tray)
-                            .frame(width: 15, height: 15)
-                            .foregroundColor(Color.yjInkDeep)
-                    }
-                    .frame(height: 24)
+                    NavGlyph(kind: .tray)
+                        .frame(width: 21, height: 21)
                     Text("导入")
                         .font(.system(size: 10.5, weight: .medium))
                         .tracking(0.5)
-                        .foregroundColor(Color.white.opacity(0.92))
                 }
+                .foregroundColor(Color.white.opacity(0.92))
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -547,15 +539,15 @@ private struct BottomNav: View {
         .background {
             ZStack {
                 Capsule(style: .continuous).fill(.ultraThinMaterial)
-                Capsule(style: .continuous).fill(Color.yjInkDeep.opacity(0.52))
+                Capsule(style: .continuous).fill(Color.yjInkDeep.opacity(0.74))
                 Capsule(style: .continuous)
                     .fill(
                         LinearGradient(
                             stops: [
-                                .init(color: Color.white.opacity(0.26), location: 0.00),
-                                .init(color: Color.white.opacity(0.05), location: 0.34),
+                                .init(color: Color.white.opacity(0.15), location: 0.00),
+                                .init(color: Color.white.opacity(0.03), location: 0.34),
                                 .init(color: Color.clear, location: 0.62),
-                                .init(color: Color.white.opacity(0.07), location: 1.00)
+                                .init(color: Color.white.opacity(0.04), location: 1.00)
                             ],
                             startPoint: .topLeading, endPoint: .bottomTrailing)
                     )
@@ -567,9 +559,9 @@ private struct BottomNav: View {
                 .strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.46), location: 0.00),
-                            .init(color: Color.white.opacity(0.08), location: 0.42),
-                            .init(color: Color.white.opacity(0.22), location: 1.00)
+                            .init(color: Color.white.opacity(0.28), location: 0.00),
+                            .init(color: Color.white.opacity(0.06), location: 0.42),
+                            .init(color: Color.white.opacity(0.13), location: 1.00)
                         ],
                         startPoint: .topLeading, endPoint: .bottomTrailing),
                     lineWidth: 1)
@@ -597,11 +589,11 @@ private struct BottomNav: View {
             .background {
                 if isOn {
                     Capsule(style: .continuous)
-                        .fill(LinearGradient(colors: [Color.white.opacity(0.17), Color.white.opacity(0.05)],
+                        .fill(LinearGradient(colors: [Color.white.opacity(0.115), Color.white.opacity(0.035)],
                                              startPoint: .top, endPoint: .bottom))
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.8)
+                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
                         )
                         .padding(.horizontal, 2)
                 }
@@ -893,18 +885,18 @@ private struct HomeSceneRow: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Image(systemName: kind.icon)
                             .font(.system(size: 13, weight: .regular))
-                            .foregroundColor(on ? Color.white.opacity(0.92) : Color.yjInk.opacity(0.62))
+                            .foregroundColor(on ? Color.yjPaper.opacity(0.9) : Color.yjInk.opacity(0.62))
 
                         Spacer(minLength: 0)
 
                         Text(kind.displayName)
                             .font(.system(size: 12.5, weight: .bold))
                             .tracking(0.2)
-                            .foregroundColor(on ? .white : .yjInk)
+                            .foregroundColor(on ? .yjPaper : .yjInk)
 
                         Text(kind.shortNote)
                             .font(.system(size: 9.5))
-                            .foregroundColor(on ? Color.white.opacity(0.5) : Color.yjMuted.opacity(0.85))
+                            .foregroundColor(on ? Color.yjPaper.opacity(0.58) : Color.yjMuted.opacity(0.85))
                             .lineLimit(1)
                             .padding(.top, 2)
                     }
@@ -1051,7 +1043,7 @@ private struct RecorderCard: View {
                     }
                 }
                 .frame(height: 178)
-                .padding(.top, 6)
+                .padding(.top, 16)
                 .onAppear { beat = true }
 
                 // 三件事并排一行：标签小半号、数字和字统一同一个字号。
@@ -1068,8 +1060,8 @@ private struct RecorderCard: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 22)
-                .padding(.top, 12)
-                .padding(.bottom, 14)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
                 .overlay(alignment: .top) {
                     Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
                 }
@@ -1591,14 +1583,21 @@ var body: some View {
         .background(
             // 24 点：照着参考稿那张白卡的圆角折过来的，卡片一大就往上加，就又不是它了。
             RoundedRectangle(cornerRadius: 24)
-                .fill(Color.yjInkDeep)
+                .fill(yjDyn("060504", "17191C"))
         )
+        // 深色下页面本身就是近黑，卡不描一圈边就跟背景黏成一片。
+        .overlay(
+            RoundedRectangle(cornerRadius: 24)
+                .strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.34), radius: 18, x: 0, y: 8)
         .overlay(alignment: .topTrailing) {
             Image(systemName: "arrow.up.right")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(Color.yjInk)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(Color.yjPaper))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
                 .padding(15)
         }
     }
@@ -1760,23 +1759,26 @@ private struct ScenePaperTile: View {
             LinearGradient(colors: [tone.0.opacity(0.16), tone.1.opacity(0.30)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             // 毛玻璃盖上去：糊掉细节，留下光影。这才是「隔着玻璃看东西」。
-            Rectangle().fill(.ultraThinMaterial).opacity(0.26)
-            RadialGradient(colors: [Color.white.opacity(0.46), Color.white.opacity(0)],
-                           center: UnitPoint(x: 0.14, y: 0.02), startRadius: 1, endRadius: 120)
-            RadialGradient(colors: [tone.0.opacity(0.58), tone.0.opacity(0)],
+            Rectangle().fill(.ultraThinMaterial).opacity(0.30)
+            // 左上那点白是「光照到玻璃」，不是给格子打底 —— 超过 0.15 就成了一张白纸。
+            RadialGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0)],
+                           center: UnitPoint(x: 0.14, y: 0.02), startRadius: 1, endRadius: 104)
+            RadialGradient(colors: [tone.0.opacity(0.42), tone.0.opacity(0)],
                            center: UnitPoint(x: 0.90, y: 0.98), startRadius: 1, endRadius: 106)
             // 斜着扫过的一道反光：这是玻璃的签名。没有它，前面几层只是一块染了色的毛玻璃。
             LinearGradient(
                 stops: [
                     .init(color: Color.clear, location: 0.30),
-                    .init(color: Color.white.opacity(0.26), location: 0.45),
-                    .init(color: Color.white.opacity(0.04), location: 0.56),
+                    .init(color: Color.white.opacity(0.11), location: 0.45),
+                    .init(color: Color.white.opacity(0.02), location: 0.56),
                     .init(color: Color.clear, location: 0.68)
                 ],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
-            LinearGradient(colors: [Color.white.opacity(0.16), .clear],
+            LinearGradient(colors: [Color.white.opacity(0.05), .clear],
                            startPoint: .top, endPoint: .center)
-            LinearGradient(colors: [.clear, Color.black.opacity(0.07)], startPoint: .center, endPoint: .bottom)
+            LinearGradient(colors: [.clear, Color.black.opacity(0.30)], startPoint: .center, endPoint: .bottom)
+            // 最后压一层薄墨：四格要沉在页面里，不能浮在页面上。
+            Color.black.opacity(0.14)
 
             VStack(alignment: .leading, spacing: 0) {
                 Capsule()
@@ -1819,9 +1821,9 @@ private struct ScenePaperTile: View {
                 .strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.55), location: 0.00),
-                            .init(color: Color.white.opacity(0.12), location: 0.45),
-                            .init(color: Color.white.opacity(0.30), location: 1.00)
+                            .init(color: Color.white.opacity(0.26), location: 0.00),
+                            .init(color: Color.white.opacity(0.06), location: 0.45),
+                            .init(color: Color.white.opacity(0.14), location: 1.00)
                         ],
                         startPoint: .topLeading, endPoint: .bottomTrailing),
                     lineWidth: 1)
