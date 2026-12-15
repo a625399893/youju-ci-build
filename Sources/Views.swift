@@ -1575,11 +1575,12 @@ var body: some View {
                     ScenePaperTile(kind: k, count: count(of: k), active: scene == k)
                 }
                 .buttonStyle(PressStyle(scale: 0.97))
+                // 格子按屏宽精确均分。里面那张方图会把自己的理想宽度带成
+                // 高度那么大（100），四格凑一起就四百多，压都压不下来。
+                // 所以宽度不能指望 maxWidth 协商，得直接算。
+                .frame(width: (YJLayout.screenWidth - 40 - 27) / 4)
             }
         }
-        // 四格也钉一下宽度：HStack 里的 .infinity 在嵌套里会多算 20 点，
-        // 第四格就顶着屏幕右边跑出去。给死宽度，四格自然均分。
-        .frame(width: YJLayout.screenWidth - 40)
         .padding(.horizontal, 20)
         .padding(.top, 12)
     }
