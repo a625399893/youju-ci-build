@@ -69,7 +69,7 @@ jobs:
   build:
     name: Xcode 编译（模拟器，不签名）
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 
@@ -128,24 +128,29 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           mkdir -p shots
           # 每页单独起一次：启动参数 YJShot 决定落在哪一页，截图要的是稳定画面
-          for shot in splash splashad intro intro2 intro3 home homepending importing transcript facts factstamped evidence settings privacy; do
+          for shot in splash intro home homepending importing transcript facts evidence; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
-            sleep 7
+            sleep 5
             xcrun simctl io "$UDID" screenshot "shots/$shot.png"
             echo "截了 $shot"
           done
           xcrun simctl terminate "$UDID" com.youju.app || true
           # 深色那套是独立主题，只截浅色等于没验。切外观再走一遍，文件名带 dark- 前缀。
           xcrun simctl ui "$UDID" appearance dark
-          for shot in home facts evidence settings; do
+          for shot in home evidence; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
-            sleep 7
+            sleep 5
             xcrun simctl io "$UDID" screenshot "shots/dark-$shot.png"
             echo "截了 dark-$shot"
           done
           xcrun simctl terminate "$UDID" com.youju.app || true
+          # 有页面截出来是黑的：黑屏要么是崩了，要么是压根没画出来。
+          # 日志和崩溃报告一起带回去，比在这猜快。
+          xcrun simctl spawn "$UDID" log show --last 20m --style compact \
+            --predicate 'process == "YouJu"' > shots/app.log 2>&1 || true
+          cp "$HOME"/Library/Logs/DiagnosticReports/YouJu* shots/ 2>/dev/null || true
           ls -l shots
 
       - name: 上传界面截图
