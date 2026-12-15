@@ -544,7 +544,7 @@ private struct BottomNav: View {
         .background {
             ZStack {
                 Capsule(style: .continuous).fill(.ultraThinMaterial)
-                Capsule(style: .continuous).fill(Color.yjInkDeep.opacity(0.80))
+                Capsule(style: .continuous).fill(Color.yjInkDeep.opacity(0.52))
                 Capsule(style: .continuous)
                     .fill(
                         LinearGradient(
@@ -1073,7 +1073,7 @@ private struct RecorderCard: View {
             }
             .padding(.top, 16)
             .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 24)
                     .fill(yjDyn("060504", "17191C"))
             )
             // 三层影子才叫浮起来：贴边一层压住轮廓，近处一层交代高度，散开一层落到纸上。
@@ -1394,6 +1394,7 @@ var body: some View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.yjPaper.ignoresSafeArea())
         // 这一页也要露出同一条导航：人站在「证据」上，那格就应该亮着。
         // 录音那格先关掉这一页再去开录 —— 不关，sheet 会把录音页盖在下面。
@@ -1586,7 +1587,7 @@ var body: some View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             // 24 点：照着参考稿那张白卡的圆角折过来的，卡片一大就往上加，就又不是它了。
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 24)
                 .fill(Color.yjInkDeep)
         )
         .overlay(alignment: .topTrailing) {
@@ -1753,10 +1754,10 @@ private struct ScenePaperTile: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             // 色罩把照片归到这一类的那口颜色里：不是给照片上色，是把照片压进这个色调。
-            LinearGradient(colors: [tone.0.opacity(0.26), tone.1.opacity(0.46)],
+            LinearGradient(colors: [tone.0.opacity(0.16), tone.1.opacity(0.30)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             // 毛玻璃盖上去：糊掉细节，留下光影。这才是「隔着玻璃看东西」。
-            Rectangle().fill(.ultraThinMaterial).opacity(0.40)
+            Rectangle().fill(.ultraThinMaterial).opacity(0.26)
             RadialGradient(colors: [Color.white.opacity(0.46), Color.white.opacity(0)],
                            center: UnitPoint(x: 0.14, y: 0.02), startRadius: 1, endRadius: 120)
             RadialGradient(colors: [tone.0.opacity(0.58), tone.0.opacity(0)],
