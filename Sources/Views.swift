@@ -1064,8 +1064,11 @@ private struct RecorderCard: View {
                             .foregroundColor(.white.opacity(0.96))
                     }
                 }
-                .frame(height: 178)
-                .padding(.top, 16)
+                // 这块原本钉 178，可波纹那层本身就有 206 高，超出去的 14 点
+                // 上下各溢一半，往下正好糊在分隔线和统计行上。高度跟着波纹走，
+                // 卡也就跟着长高了。
+                .frame(height: 206)
+                .padding(.top, 14)
                 .onAppear { beat = true }
 
                 // 三件事并排一行：标签小半号、数字和字统一同一个字号。
