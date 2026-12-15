@@ -1,0 +1,25 @@
+[Unit]
+Description=YouJu API (transcribe / extract / render)
+After=network.target
+
+[Service]
+Type=simple
+User=youju
+Group=youju
+WorkingDirectory=/opt/youju/server
+EnvironmentFile=/opt/youju/.env
+ExecStart=/opt/youju/venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8710 --workers 1
+Restart=always
+RestartSec=3
+# 录音可能很长，别让 systemd 因为它"不说话"就杀掉
+TimeoutStopSec=30
+
+# 收紧权限：只写自己的 data 目录
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/youju/server/data
+
+[Install]
+WantedBy=multi-user.target

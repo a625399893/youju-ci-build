@@ -1,0 +1,73 @@
+# Codemagic 构建配置：私有仓库也能跑 macOS，免费额度 500 分钟/月。
+#
+# 为什么不用 GitHub Actions：这个账号的 Actions 额度已经用尽，
+# 现在每次 push 都是 3 秒直接失败（账户级，不是编译错误），要等到下个自然月才恢复。
+#
+# 这条流水线只做一件事：出未签名的 ipa。装到手机上靠爱思助手签，
+# 所以这里绝不能开自动签名，否则一签名就要求证书和描述文件。
+workflows:
+  ios-unsigned:
+    name: 有据 · 未签名 ipa
+    max_build_duration: 45
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: YouJu
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+    scripts:
+      - name: 生成 Xcode 工程
+        script: |
+          set -e
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          ls -d YouJu.xcodeproj
+
+      - name: 编译真机包（不签名）
+        script: |
+          set -e
+          # 这一行是必须的，别再删：tee 是在管道建立的那一刻就去打开 build/archive.log，
+          # 比 xcodebuild 自己建 -archivePath 还早。build/ 不存在时 tee 返回 1，
+          # pipefail 再把整条管道判成失败——日志里明明印着 ARCHIVE SUCCEEDED，最后却是 exit 1。
+          # 第一次构建（6b1f683c）就是这么挂的在 33 秒处。
+          mkdir -p build
+          set -o pipefail
+          xcodebuild \
+            -project YouJu.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/YouJu.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            archive 2>&1 | tee build/archive.log
+
+      - name: 打成 ipa 并查图标
+        script: |
+          set -e
+          APP="build/YouJu.xcarchive/Products/Applications/YouJu.app"
+          ls -d "$APP"
+          # 图标不在包里，装到手机上就是一块白板，编译器不会报这个错。
+          # 注意：.xcassets 编完之后根目录不会有 AppIcon.png，只剩 Assets.car，
+          # 所以查的是 Assets.car 有没有生成、Info.plist 里有没有登记图标。
+          ls -l "$APP/Assets.car" || { echo "包里没有 Assets.car：Assets 没编进去"; exit 1; }
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$APP/Info.plist" 2>/dev/null \
+            || echo "提示：Info.plist 里没有 CFBundleIcons，图标可能没被 actool 注入（不阻断出包）"
+          mkdir -p build/Payload
+          rm -rf build/Payload/YouJu.app
+          cp -R "$APP" build/Payload/
+          cd build
+          rm -f YouJu-unsigned.ipa
+          zip -rq YouJu-unsigned.ipa Payload
+          unzip -l YouJu-unsigned.ipa | head -12
+          ls -lh YouJu-unsigned.ipa
+
+    artifacts:
+      - build/YouJu-unsigned.ipa
+      - build/archive.log

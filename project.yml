@@ -1,0 +1,81 @@
+name: YouJu
+options:
+  bundleIdPrefix: com.youju
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+targets:
+  YouJu:
+    type: application
+    platform: iOS
+    # Speech 框架是 v103 新加的（手机自己离线识别）。Swift 一般能凭 import 自动链接，
+    # 但 SDK 框架在 XcodeGen 里显式声明一次，免得换构建机就断。
+    dependencies:
+      - sdk: Speech.framework
+    sources:
+      - path: Sources
+        # 源码备份（*.swift.bak*）不参与编译、也不许进包：ipa 里塞一份源码纯属送源码。
+        excludes:
+          - "*.bak*"
+          - "*.orig"
+          - "*.rej"
+      # 规则表也要进包：RulesStore 优先读 Bundle 里的这份，读不到才用 Models.swift 的 builtin。
+      # 不进包的话，改 json 永远不生效，只能改代码重编译。
+      # 这份是 server/extraction-rules.json 的副本，由 tools/sync_rules.py 一起刷新，别手改。
+      - path: Resources
+        buildPhase: resources
+      # 图标单独放 Assets/，不带 buildPhase —— 交给 XcodeGen 按 .xcassets 类型推断成资源目录。
+      # 塞进上面那个 buildPhase: resources 的 Resources 里，会被当成文件夹引用整个拷进包，
+      # actool 不跑，装到手机上就是一块白板图标。
+      - path: Assets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.youju.app
+        PRODUCT_NAME: YouJu
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # 不写这两个，真机安装会报「missing CFBundleVersion」，上架也过不了校验。
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        # 不写这个，Assets 里的 AppIcon 不会被当成 App 图标，编译期也不报错，
+        # 要等装上手机才看见一块白板。
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    # Info.plist 交给 XcodeGen 生成，不再用 INFOPLIST_KEY_ 拼。
+    # 原因：文档类型（CFBundleDocumentTypes）是数组，INFOPLIST_KEY_ 表达不了；
+    # 少了它，别的手机 AirDrop 音频过来时「有据」不会出现在打开方式列表里，双设备就断在这一步。
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: 有据
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSMicrophoneUsageDescription: 用于录制通话现场声音并生成事实记录
+        # 手机自己识别（离线）要单独这条授权，和麦克风是两套。
+        # 少了它一调 SFSpeechRecognizer 就崩，且审核必拒。
+        NSSpeechRecognitionUsageDescription: 用于在连不上你的电脑时，由这台手机离线转写录音；音频不会上传
+        # 锁屏、切走后录音要继续。没有这条，锁屏几秒系统就把 App 挂起，录到一半断在半空。
+        # 只声明 audio 一种后台能力，不做定位、后台刷新那些用不上的事。
+        UIBackgroundModes:
+          - audio
+        # 自己部署的转写服务常在局域网里跑 http，不加这条一定报 -1022。
+        # 只放行局域网，不放公网明文（NSAllowsArbitraryLoads 会招来审核问询，也不安全）。
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: 用于连接你自己部署的转写服务
+        NSPhotoLibraryAddUsageDescription: 用于把生成的证据长图保存到相册
+        LSSupportsOpeningDocumentsInPlace: true
+        # 不开这个，App 自己的 Documents 不会出现在「文件」App 里，
+        # 备份写完用户也没有入口去找。只影响 App 自己的目录，不碰别处。
+        UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 音频文件
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.audio
+              - public.mp3
+              - public.mpeg-4-audio
