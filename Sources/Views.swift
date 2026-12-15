@@ -25,6 +25,14 @@ private extension UIColor {
     }
 }
 
+enum YJLayout {
+    /// 屏幕宽度。sheet 里拿到的东西在 iOS 26 上并不等于屏幕，内容会按更宽的尺寸排版，
+    /// 所以有些地方必须有一个「屏幕到底多宽」的准数。
+    static var screenWidth: CGFloat {
+        UIScreen.main.bounds.width > 0 ? UIScreen.main.bounds.width : 390
+    }
+}
+
 extension Color {
     /// 墨：正文，也当按钮与选中卡的底。深色下反过来，所以配字必须用 yjPaper。
     static let yjInk   = yjDyn("0A0908", "EDE8DF")
@@ -218,6 +226,11 @@ struct RootView: View {
             }
         }
         .background((isDarkStep ? Color.yjInkDeep : Color.yjPaper).ignoresSafeArea())
+        .background(GeometryReader { g in
+            Color.clear.onAppear {
+                NSLog("[YJ] root w=%.1f screen=%.1f", g.size.width, YJLayout.screenWidth)
+            }
+        })
         // 录音页连状态栏一起压黑，白字才不刺眼。
         .preferredColorScheme(isDarkStep ? .dark : nil)
         .overlay(alignment: .bottom) {
@@ -1398,7 +1411,15 @@ var body: some View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // 这一页的对象一直比屏幕宽：内容被居中铺出去，两边各裁掉三四十点，
+        // 「证据」的言字旁和左上那颗返回钮常年少一块。
+        // 用屏幕宽度做上限，先把它钉死；同时把真实数值打进日志，下次出包就能核对。
+        .frame(maxWidth: YJLayout.screenWidth, alignment: .leading)
+        .background(GeometryReader { g in
+            Color.clear.onAppear {
+                NSLog("[YJ] history w=%.1f screen=%.1f", g.size.width, YJLayout.screenWidth)
+            }
+        })
         .background(Color.yjPaper.ignoresSafeArea())
         // 这一页也要露出同一条导航：人站在「证据」上，那格就应该亮着。
         // 录音那格先关掉这一页再去开录 —— 不关，sheet 会把录音页盖在下面。
