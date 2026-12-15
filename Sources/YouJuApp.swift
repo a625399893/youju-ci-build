@@ -113,6 +113,10 @@ final class AppState: ObservableObject {
     /// 当前场景。决定用哪套规则抽取、哪套字段、哪条诉求模板。
     @Published var scene: SceneKind = .salary
 
+    /// 这一份是听内容自动归的哪一档。用户自己改过就清空 ——
+    /// 结果页上的「按内容自动归为」只在他没插手时说，说了就作废。
+    @Published var autoPicked: SceneKind?
+
     /// 非错误但需要让用户知道的事（比如录音被来电打断）。转写页顶部会显示。
     @Published var notice: String?
     /// 录音被来电打断、停在录音页等用户选「接着录」还是「就这样生成」。
@@ -414,6 +418,8 @@ final class AppState: ObservableObject {
     /// （转写稿不动，只换规则和字段——同一段话用不同场景看，本来就该长出不同的事实）。
     func selectScene(_ kind: SceneKind) {
         guard scene != kind else { return }
+        // 人一旦自己选了，就不是「自动归的」了，提示别赖在屏幕上。
+        autoPicked = nil
         let previous = scene
         scene = kind
 
@@ -948,6 +954,8 @@ final class AppState: ObservableObject {
         do {
             var segments: [Segment] = []
             var facts: [Fact] = []
+            // 每次开跑都先清掉上一份的自动归类，免得这一份判不出来时还挂着上一次的。
+            autoPicked = nil
             var durationValue = audio?.duration ?? 100
             var engineLabel: String? = nil
 
@@ -966,6 +974,15 @@ final class AppState: ObservableObject {
                 engineLabel = result.engine
                 segments = result.segments
                 durationValue = audio?.duration ?? result.duration
+
+                // 录的、且真转出来了，才拿内容判场景。导入的文件同样适用。
+                // 判不出来就保持原样：宁可让用户自己点一下，也不塞个默认值冒充识别。
+                if let (guess, _) = SceneClassifier.guess(from: segments) {
+                    scene = guess
+                    autoPicked = guess
+                } else {
+                    autoPicked = nil
+                }
                 stage = 1
                 statusText = "抽取关键事实 · 逐字定位"
                 if progress < 0.86 { progress = 0.86 }

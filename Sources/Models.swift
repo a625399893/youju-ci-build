@@ -480,3 +480,62 @@ extension EvidenceDoc: Identifiable {
 enum FeedbackAddress {
     static let mail = "houliguo.love@163.com"
 }
+
+
+// MARK: - 自动归类
+
+/// 录完按逐字稿里的词给四个场景打分，最高分够高才定。
+/// 全在本机算，不上传、不调用模型 —— 分类只是一层便利，
+/// 代价不能是「为了判断这段是什么，先把整段话传出去」。
+/// 权重按词的专一度给：「押金」在讨薪对话里也常出现，分数压得低；
+/// 「欠薪」「押金」「离职」这种基本只属于一档的，给高分。
+enum SceneClassifier {
+    private static let table: [(SceneKind, [(String, Double)])] = [
+        (.salary, [("欠薪", 4), ("工资", 3.2), ("拖欠", 3), ("讨薪", 4), ("结算", 1.6),
+                   ("老板", 1.8), ("上班", 1.2), ("打卡", 1.2), ("工钱", 3.4), ("发薪", 3),
+                   ("社保", 1.4), ("加班", 1.6)]),
+        (.refund, [("退款", 4), ("退钱", 3.4), ("退货", 3), ("没退", 3), ("办卡", 2.4),
+                   ("订金", 1.6), ("定金", 1.6), ("余额", 1.4), ("客服", 1.2), ("会员卡", 2.2),
+                   ("消费", 1)]),
+        (.rent,   [("押金", 3.6), ("房租", 4), ("房东", 3.6), ("退租", 3.2), ("中介", 2.2),
+                   ("租期", 3), ("水电", 1.4), ("房子", 1.2), ("搬走", 1.6), ("租金", 3.4)]),
+        (.resign, [("离职", 4), ("辞退", 3.6), ("开除", 3.6), ("辞职", 3.4), ("补偿", 3),
+                   ("赔偿", 2.6), ("交接", 2), ("解除合同", 2.4), ("走人", 1.8), ("N+1", 3)])
+    ]
+
+    /// 判定阈值。低于它就不猜 —— 猜错比不定更糟，用户还得先发现猜错了。
+    static let floor: Double = 3.0
+
+    static func scores(from segments: [Segment]) -> [SceneKind: Double] {
+        let text = segments.map { $0.text }.joined()
+        guard !text.isEmpty else { return [:] }
+        var out: [SceneKind: Double] = [:]
+        for (kind, words) in table {
+            var total = 0.0
+            for (word, weight) in words {
+                var hits = 0
+                var rest = Substring(text)
+                while let r = rest.range(of: word) {
+                    hits += 1
+                    rest = rest[r.upperBound...]
+                    if hits >= 4 { break }
+                }
+                // 同一个词说四遍不等于四倍确定，第二遍起减半。
+                if hits > 0 { total += weight + Double(min(hits - 1, 3)) * weight * 0.5 }
+            }
+            out[kind] = total
+        }
+        return out
+    }
+
+    /// 返回 nil 表示「看不出来」，调用方应当留空让用户自己选，
+    /// 而不是塞一个默认值装作识别成功。
+    static func guess(from segments: [Segment]) -> (SceneKind, Double)? {
+        let sc = scores(from: segments)
+        guard let top = sc.max(by: { $0.value < $1.value }), top.value >= floor else { return nil }
+        // 两个档咬得太紧也不猜：说明这段同时说了房租和押金退不退，谁也说不准。
+        let second = sc.filter { $0.key != top.key }.max { $0.value < $1.value }?.value ?? 0
+        if top.value > 0, second / top.value > 0.82 { return nil }
+        return (top.key, top.value)
+    }
+}

@@ -778,12 +778,6 @@ struct HomeView: View {
                 .padding(.top, 12)
             }
 
-            // 场景：一行四个。上一版是 2×2 大卡，四块吃掉半屏，
-            // 用户得先把四段白话读完才敢点 —— 而这里要问的只有「这是什么事情」。
-            HomeSceneRow(scene: state.scene, disabled: state.isReextracting) { state.selectScene($0) }
-                .padding(.top, 18)
-                .enter(appeared, y: 12, delay: 0.1)
-
             // 录音是首页第一动作。一块黑，一枚白圆，把「现在就开始」顶出来。
             RecorderCard(
                 scene: state.scene,
@@ -890,61 +884,6 @@ struct HomeView: View {
     }
 }
 
-/// 四个场景挤成一行。胶囊比卡片省一半高度，也把「选一个」这件事说得更轻：
-/// 选错了往上滑一步就能改，不值得占掉四块版面。
-private struct HomeSceneRow: View {
-    let scene: SceneKind
-    let disabled: Bool
-    let onPick: (SceneKind) -> Void
-
-    var body: some View {
-        // 四张白方块，竖着排：图标、场景名、一句最土的话。
-        // 比胶囊多给了一行字，占的还是一行高度 —— 用户不用先猜「讨薪」是不是自己这档事。
-        HStack(spacing: 8) {
-            ForEach(SceneKind.allCases) { kind in
-                let on = scene == kind
-                Button { onPick(kind) } label: {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Image(systemName: kind.icon)
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundColor(on ? Color.yjPaper.opacity(0.9) : Color.yjInk.opacity(0.62))
-
-                        Spacer(minLength: 0)
-
-                        Text(kind.displayName)
-                            .font(.system(size: 12.5, weight: .bold))
-                            .tracking(0.2)
-                            .foregroundColor(on ? .yjPaper : .yjInk)
-
-                        Text(kind.shortNote)
-                            .font(.system(size: 9.5))
-                            .foregroundColor(on ? Color.yjPaper.opacity(0.58) : Color.yjMuted.opacity(0.85))
-                            .lineLimit(1)
-                            .padding(.top, 2)
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.top, 11)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 78)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(on ? Color.yjInk : Color.yjCard)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(on ? Color.clear : Color.yjLine, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(PressStyle(scale: 0.97))
-                .disabled(disabled)
-                .opacity(disabled && !on ? 0.4 : 1)
-            }
-        }
-        .animation(YJMotion.tap, value: scene)
-    }
-}
-
 /// 还没有任何一份证据时的位置。不做成大白卡：空卡在首屏读起来是
 /// 「这块内容没加载出来」，还平白把下面的说明顶出屏幕。
 private struct EmptyRecents: View {
@@ -999,15 +938,16 @@ private struct RecorderCard: View {
         Button(action: action) {
             VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("本次整理为")
+                    Text("本次整理")
                         .font(.system(size: 12))
                         .tracking(0.6)
-                        .foregroundColor(.white.opacity(0.46))
+                        .foregroundColor(.white.opacity(0.52))
                     Spacer(minLength: 0)
-                    Text(scene.displayName)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundColor(.white.opacity(0.92))
+                    // 录之前不再让人选场景，所以这里不预告结论，只说会怎么处理。
+                    Text("录完按内容自动归类")
+                        .font(.system(size: 12, weight: .semibold))
+                        .tracking(0.4)
+                        .foregroundColor(.white.opacity(0.88))
                 }
                 .padding(.horizontal, 22)
 
@@ -1091,10 +1031,26 @@ private struct RecorderCard: View {
                     Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
                 }
             }
-            .padding(.top, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 24)
-                    .fill(yjDyn("060504", "17191C"))
+            .padding(.top, 14)
+            // 底色换成本场景的照片，跟证据页那排格子同一套料：一张实拍、压到能读字。
+            // 压得比格子狠 —— 格子上只有两行小字，这儿压着一颗红圆和整行白字，
+            // 照片一露亮，字就浮不起来。
+            .background {
+                ZStack {
+                    Image(scene.photoName)
+                        .resizable()
+                        .scaledToFill()
+                    Color.black.opacity(0.60)
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.10), Color.black.opacity(0.52)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
             )
             // 三层影子才叫浮起来：贴边一层压住轮廓，近处一层交代高度，散开一层落到纸上。
             .shadow(color: Color.black.opacity(0.12), radius: 2, x: 0, y: 1)
@@ -2684,6 +2640,21 @@ struct ScenePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
+            // 自动归的那一档，得让人知道「这是它自己判的，不是我选的」。
+            // 不说这一句，用户会以为自己什么时候点过。
+            if let auto = state.autoPicked, auto == state.scene {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 9))
+                    Text("按录音内容自动归为「\(auto.displayName)」")
+                        .font(.system(size: 10.5))
+                    Text("不对就换")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Color.yjSeal.opacity(0.9))
+                }
+                .foregroundColor(Color.yjMuted)
+            }
+
             HStack(spacing: 7) {
                 ForEach(SceneKind.allCases) { kind in
                     Button { state.selectScene(kind) } label: {
