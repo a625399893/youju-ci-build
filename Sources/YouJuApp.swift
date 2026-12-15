@@ -7,6 +7,8 @@ import Speech
 @MainActor
 struct YouJuApp: App {
     @StateObject private var state = AppState()
+    /// 从「分享到有据」回来时，App 是被切回前台、不是重启，所以要盯 scenePhase。
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -21,9 +23,21 @@ struct YouJuApp: App {
                     state.handleLaunch(arguments: ProcessInfo.processInfo.arguments)
                     // 推广内容从远端拿，启动时顺手拉一次；拉不到就用上次的，再没有就用包内写死的那条。
                     PromoStore.shared.refresh()
+                    // 上一次在别的 App 里分享过、我们还没来得及接的，这里补一次。
+                    state.importFromShareInbox()
+                }
+                .onChange(of: scenePhase) { phase in
+                    if phase == .active { state.importFromShareInbox() }
                 }
         }
     }
+}
+
+/// 主 App 与分享扩展共用的那一小块地方。group id 只写在这里，
+/// 扩展里那份是编译期常量 —— 两边不能对不上，对不上就等于分享不进来。
+enum ShareInbox {
+    static let group = "group.com.youju.app"
+    static let folder = "ShareInbox"
 }
 
 enum FlowStep: Hashable {
@@ -591,6 +605,36 @@ final class AppState: ObservableObject {
     func receiveExternalAudio(_ url: URL) {
         guard url.isFileURL else { return }
         importFile(url)
+    }
+
+    /// 分享扩展把文件丢在 App Group 的 ShareInbox 里，这里把它接进来，接完就删。
+    ///
+    /// 没有 App Group（没签名的包、免费账号）时这里静默返回 ——
+    /// 少一个能力可以，弹一个「出错了」不行。
+    func importFromShareInbox() {
+        guard step == .home else { return }
+        guard let base = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: ShareInbox.group) else { return }
+        let dir = base.appendingPathComponent(ShareInbox.folder, isDirectory: true)
+        guard let files = try? FileManager.default
+            .contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])?
+            .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }),
+              !files.isEmpty else { return }
+
+        // 扩展写文件是异步的，可能只落了半截。多等 0.3 秒再读，比读到一个坏文件强。
+        let newest = files[0]
+        let created = (try? newest.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+            ?? Date.distantPast
+        guard Date().timeIntervalSince(created) > 0.3 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.importFromShareInbox()
+            }
+            return
+        }
+        for f in files {
+            importFile(f)
+            try? FileManager.default.removeItem(at: f)
+        }
     }
 
     private func reextract(_ doc0: EvidenceDoc, to kind: SceneKind, previous: SceneKind) async {

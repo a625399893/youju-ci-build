@@ -432,6 +432,70 @@ private struct CircleIconButton: View {
 /// 但留在原位，导入这条入口在第一屏就够得着。
 private enum NavSlot { case record, evidence }
 
+/// 导航上的三枚图标是自己画的。SF Symbols 的线宽在这条玻璃上总差半格，
+/// 而这条栏里除了字就只有这三枚 —— 差半格，整条就不精神。
+/// 统一 20 网格、1.55 线宽、圆头圆角，和黑卡里那支话筒是同一支笔。
+private struct NavGlyph: View {
+    enum Kind { case mic, tray, box }
+    let kind: Kind
+
+    var body: some View {
+        NavGlyphShape(kind: kind)
+            .stroke(style: StrokeStyle(lineWidth: 1.55, lineCap: .round, lineJoin: .round))
+    }
+}
+
+private struct NavGlyphShape: Shape {
+    let kind: NavGlyph.Kind
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let k = min(rect.width, rect.height) / 20
+
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * k, y: rect.minY + y * k)
+        }
+
+        switch kind {
+        case .mic:
+            // 头：一枚圆角胶囊
+            p.addRoundedRect(in: CGRect(x: rect.minX + 7 * k, y: rect.minY + 1.4 * k,
+                                        width: 6 * k, height: 10 * k),
+                             cornerSize: CGSize(width: 3 * k, height: 3 * k))
+            // 支架：下半弧
+            p.addArc(center: pt(10, 8.6), radius: 5.8 * k,
+                     startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+            // 杆与底座
+            p.move(to: pt(10, 14.4))
+            p.addLine(to: pt(10, 18))
+            p.move(to: pt(7.2, 18))
+            p.addLine(to: pt(12.8, 18))
+        case .tray:
+            // 向下箭头
+            p.move(to: pt(10, 1.8))
+            p.addLine(to: pt(10, 11.4))
+            p.move(to: pt(6.2, 7.6))
+            p.addLine(to: pt(10, 11.4))
+            p.addLine(to: pt(13.8, 7.6))
+            // 托盘
+            p.move(to: pt(3.4, 13.4))
+            p.addLine(to: pt(3.4, 16.6))
+            p.addLine(to: pt(16.6, 16.6))
+            p.addLine(to: pt(16.6, 13.4))
+        case .box:
+            // 盒身、顶盖、提手：一眼是「一柜子材料」，不是一个文件
+            p.addRoundedRect(in: CGRect(x: rect.minX + 3 * k, y: rect.minY + 7.6 * k,
+                                        width: 14 * k, height: 10.4 * k),
+                             cornerSize: CGSize(width: 2 * k, height: 2 * k))
+            p.move(to: pt(2.4, 4.2))
+            p.addLine(to: pt(17.6, 4.2))
+            p.move(to: pt(6.4, 1.6))
+            p.addLine(to: pt(13.6, 1.6))
+        }
+        return p
+    }
+}
+
 private struct BottomNav: View {
     let active: NavSlot
     let onRecord: () -> Void
@@ -440,48 +504,98 @@ private struct BottomNav: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            slot(symbol: "mic", title: "录音", isOn: active == .record, action: onRecord)
+            slot(glyph: .mic, title: "录音", isOn: active == .record, action: onRecord)
 
             Button(action: onImport) {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(Color.yjCard)
-                    .frame(width: 56, height: 44)
-                    .overlay(
-                        Image(systemName: "folder")
-                            .font(.system(size: 18, weight: .regular))
-                            .foregroundColor(Color.yjInkDeep)
-                    )
-                    .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                HStack(spacing: 6) {
+                    NavGlyph(kind: .tray)
+                        .frame(width: 15, height: 15)
+                    Text("导入")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .tracking(0.6)
+                }
+                .foregroundColor(Color.yjInkDeep)
+                .padding(.horizontal, 13)
+                .frame(height: 38)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.white)
+                        .shadow(color: .black.opacity(0.30), radius: 8, y: 3)
+                )
             }
             .buttonStyle(PressStyle(scale: 0.93))
             .frame(maxWidth: .infinity)
-            .offset(y: -12)
+            .offset(y: -11)
             .accessibilityLabel("导入录音")
 
-            slot(symbol: "tray.full", title: "证据", isOn: active == .evidence, action: onEvidence)
+            slot(glyph: .box, title: "证据", isOn: active == .evidence, action: onEvidence)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: 64)
-        .background(
+        // 液态玻璃：材料负责模糊身后的页面，深色负责压回本来的调子，
+        // 顶上一道斜光负责厚度。缺了第三样，就只是一块涂黑的塑料。
+        .background {
+            ZStack {
+                Capsule(style: .continuous).fill(.ultraThinMaterial)
+                Capsule(style: .continuous).fill(Color.yjInkDeep.opacity(0.80))
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.26), location: 0.00),
+                                .init(color: Color.white.opacity(0.05), location: 0.34),
+                                .init(color: Color.clear, location: 0.62),
+                                .init(color: Color.white.opacity(0.07), location: 1.00)
+                            ],
+                            startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+            }
+        }
+        // 边缘那圈渐变白：玻璃的「折射」全靠它，粗细只有 1pt，看得见就过头了。
+        .overlay {
             Capsule(style: .continuous)
-                .fill(yjDyn("0A0908", "17191C"))
-        )
-        .shadow(color: Color.yjInkDeep.opacity(0.3), radius: 20, y: 10)
-        .padding(.horizontal, 22)
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.46), location: 0.00),
+                            .init(color: Color.white.opacity(0.08), location: 0.42),
+                            .init(color: Color.white.opacity(0.22), location: 1.00)
+                        ],
+                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1)
+        }
+        .shadow(color: Color.yjInkDeep.opacity(0.26), radius: 24, y: 12)
+        .shadow(color: Color.black.opacity(0.10), radius: 3, y: 1)
+        .padding(.horizontal, 20)
     }
 
-    private func slot(symbol: String, title: String, isOn: Bool,
+    private func slot(glyph: NavGlyph.Kind, title: String, isOn: Bool,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .regular))
+            VStack(spacing: 3.5) {
+                NavGlyph(kind: glyph)
+                    .frame(width: 21, height: 21)
                 Text(title)
                     .font(.system(size: 10.5, weight: .medium))
                     .tracking(0.5)
             }
             .foregroundColor(isOn ? Color.white : Color.white.opacity(0.42))
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            // 当前这一格得看得出来：给它一层薄薄的白光垫在底下，
+            // 不是加粗字也不是换颜色 —— 玻璃上只有光会变。
+            .background {
+                if isOn {
+                    Capsule(style: .continuous)
+                        .fill(LinearGradient(colors: [Color.white.opacity(0.17), Color.white.opacity(0.05)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.8)
+                        )
+                        .padding(.horizontal, 2)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 0.94))
@@ -532,7 +646,7 @@ struct HomeView: View {
                 Text("录音只留在你手机里。")
                 Text("整理出的两页纸，才是拿得出去的那份。")
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: 12))
             .lineSpacing(3)
             .foregroundColor(.yjMuted)
             .padding(.top, 12)
@@ -656,28 +770,14 @@ struct HomeView: View {
                 .padding(.top, 16)
                 .enter(appeared, y: 14, delay: 0.14)
 
-            HStack(alignment: .firstTextBaseline) {
-                Text("最近的录音")
-                    .font(.system(size: 15, weight: .bold))
-                    .tracking(0.3)
-                    .foregroundColor(.yjInk)
-                Spacer()
-                if !state.history.isEmpty {
-                    Button { onShowHistory() } label: {
-                        HStack(spacing: 2) {
-                            Text("查看全部")
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .font(.system(size: 12))
-                        .foregroundColor(.yjMuted)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.top, 26)
-            .padding(.bottom, 11)
+            // 右上角不再挂「查看全部」：底下导航里就有一格「证据」，
+            // 同一个去处在一屏里出现两次，只会让人以为其中一个是别的东西。
+            Text("最近的录音")
+                .font(.system(size: 14, weight: .bold))
+                .tracking(0.3)
+                .foregroundColor(.yjInk)
+                .padding(.top, 24)
+                .padding(.bottom, 10)
 
             if state.history.isEmpty {
                 EmptyRecents()
@@ -793,8 +893,8 @@ private struct HomeSceneRow: View {
                             .foregroundColor(on ? .white : .yjInk)
 
                         Text(kind.shortNote)
-                            .font(.system(size: 9))
-                            .foregroundColor(on ? Color.white.opacity(0.42) : Color.yjMuted.opacity(0.8))
+                            .font(.system(size: 9.5))
+                            .foregroundColor(on ? Color.white.opacity(0.5) : Color.yjMuted.opacity(0.85))
                             .lineLimit(1)
                             .padding(.top, 2)
                     }
@@ -868,123 +968,181 @@ private struct RecorderCard: View {
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing = false
+    /// 心跳：中心这颗圆缓慢起伏，像有人还在说话。
+    @State private var beat = false
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("本次整理为")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12))
                         .tracking(0.6)
-                        .foregroundColor(.white.opacity(0.38))
+                        .foregroundColor(.white.opacity(0.46))
                     Spacer(minLength: 0)
-                    Text("\(scene.displayName) · 关键事实")
-                        .font(.system(size: 13, weight: .bold))
+                    Text(scene.displayName)
+                        .font(.system(size: 12.5, weight: .semibold))
                         .tracking(0.8)
-                        .foregroundColor(.white)
+                        .foregroundColor(.white.opacity(0.92))
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 22)
 
-                // 一切只为一件事：这颗圆能按。它居中，因为这一页中央只该有一个动作；
-                // 两圈极淡的环不是为了好看，是告诉手指「按这儿，范围就这么大」。
-                // 呼吸落在红本身和它化开的雾上；话筒一动不动 ——
-                // 图标一动就像在监听，而这页是待机。
+                // 一件只为一件事：这颗圆能按。
+                // 波纹从圆心往外推，三圈错开相位 —— 声音进去，一圈一圈散开；
+                // 圆心自己慢慢地起落，像心跳，不像呼吸。
                 ZStack {
-                    Circle()
-                        .stroke(Color.white.opacity(0.06), lineWidth: 1)
-                        .frame(width: 162, height: 162)
-                    Circle()
-                        .stroke(Color.white.opacity(0.13), lineWidth: 1)
-                        .frame(width: 148, height: 148)
+                    PulseRings(diameter: 134, color: Color.yjSeal, rings: 1, period: 1.9)
+                        .frame(width: 206, height: 206)
 
-                    // 光晕：从红里化开的雾。不用 blur 的画框，用径向渐变，边上不着痕迹。
+                    Circle()
+                        .stroke(Color.white.opacity(0.07), lineWidth: 1)
+                        .frame(width: 158, height: 158)
+                    Circle()
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                        .frame(width: 146, height: 146)
+
                     Circle()
                         .fill(
                             RadialGradient(
                                 gradient: Gradient(stops: [
-                                    .init(color: Color.yjSeal.opacity(0.38), location: 0.00),
-                                    .init(color: Color.yjSeal.opacity(0.10), location: 0.62),
+                                    .init(color: Color.yjSeal.opacity(0.34), location: 0.00),
+                                    .init(color: Color.yjSeal.opacity(0.09), location: 0.66),
                                     .init(color: Color.yjSeal.opacity(0.00), location: 1.00)
                                 ]),
-                                center: .center, startRadius: 0, endRadius: 86)
+                                center: .center, startRadius: 0, endRadius: 90)
                         )
-                        .frame(width: 172, height: 172)
-                        .scaleEffect(pulsing ? 1.05 : 0.93)
-                        .opacity(pulsing ? 1 : 0.62)
+                        .frame(width: 176, height: 176)
+                        .scaleEffect(beat ? 1.03 : 0.99)
+                        .opacity(beat ? 1 : 0.78)
                         .animation(reduceMotion ? nil
                                    : .easeInOut(duration: 3.2).repeatForever(autoreverses: true),
-                                   value: pulsing)
+                                   value: beat)
 
-                    // 红本身带一层很浅的明暗：中心偏亮一档，呼吸时血色才有起伏，
-                    // 否则一颗纯色圆缩一下，看着只是「抖」，不是「呼吸」。
                     Circle()
                         .fill(
-                            RadialGradient(colors: [Color(red: 0.827, green: 0.094, blue: 0.247), Color.yjSeal],
-                                           center: UnitPoint(x: 0.5, y: 0.44),
+                            RadialGradient(colors: [Color(red: 0.851, green: 0.110, blue: 0.278), Color.yjSeal],
+                                           center: UnitPoint(x: 0.5, y: 0.42),
                                            startRadius: 0, endRadius: 74)
                         )
-                        .frame(width: 136, height: 136)
-                        .scaleEffect(pulsing ? 1.022 : 1)
-                        .shadow(color: Color(red: 0.75, green: 0.07, blue: 0.21).opacity(0.28),
-                                radius: 18, y: 8)
+                        .frame(width: 132, height: 132)
+                        .scaleEffect(beat ? 1.025 : 1)
+                        .shadow(color: Color(red: 0.75, green: 0.07, blue: 0.21).opacity(0.30),
+                                radius: 24, y: 10)
                         .animation(reduceMotion ? nil
                                    : .easeInOut(duration: 3.2).repeatForever(autoreverses: true),
-                                   value: pulsing)
+                                   value: beat)
 
-                    MicGlyph(size: 48)
+                    VStack(spacing: 8) {
+                        MicGlyph(size: 58)
+                        Text("开始录音")
+                            .font(.system(size: 11, weight: .medium))
+                            .tracking(1.6)
+                            .foregroundColor(.white.opacity(0.96))
+                    }
                 }
-                .frame(height: 148)
-                .padding(.top, 8)
-                .onAppear { pulsing = true }
+                .frame(height: 178)
+                .padding(.top, 6)
+                .onAppear { beat = true }
 
-                Text("点一下 · 建议录满 3 分钟")
-                    .font(.system(size: 12.5))
-                    .tracking(0.3)
-                    .foregroundColor(.white.opacity(0.36))
-                    .padding(.top, 8)
-
+                // 三件事并排一行：标签小半号、数字和字统一同一个字号。
+                // 原来三栏竖排占掉三行高度，却只说了三个词。
                 HStack(spacing: 0) {
-                    statBox(label: "卷宗", value: "\(docCount) 份")
-                    statDivider
-                    statBox(label: "编号", value: code, numeric: true)
-                    statDivider
-                    statBox(label: "服务端", value: serverReady ? "已连接" : "未连接")
+                    statInline(label: "卷宗", value: "\(docCount) 份")
+                    dotSep
+                    statInline(label: "编号", value: code, numeric: true)
+                    dotSep
+                    statInline(label: "服务端",
+                               value: serverReady ? "已连接" : "未连接",
+                               dot: serverReady ? Color(red: 0.32, green: 0.72, blue: 0.49)
+                                                : Color.white.opacity(0.28))
+                    Spacer(minLength: 0)
                 }
-                .padding(.top, 16)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 22)
+                .padding(.top, 12)
+                .padding(.bottom, 14)
                 .overlay(alignment: .top) {
-                    Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+                    Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
                 }
             }
-            .padding(.top, 17)
-            // 深色模式下纸底本身就是近黑，这块要稍微抬一点，否则整卡看不见边。
-            .background(yjDyn("060504", "17191C"))
-            .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-            .shadow(color: Color.yjInkDeep.opacity(0.28), radius: 22, y: 12)
+            .padding(.top, 16)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(yjDyn("060504", "17191C"))
+            )
+            // 三层影子才叫浮起来：贴边一层压住轮廓，近处一层交代高度，散开一层落到纸上。
+            .shadow(color: Color.black.opacity(0.12), radius: 2, x: 0, y: 1)
+            .shadow(color: Color.yjInkDeep.opacity(0.15), radius: 14, x: 0, y: 8)
+            .shadow(color: Color(red: 0.40, green: 0.11, blue: 0.17).opacity(0.15), radius: 34, x: 0, y: 20)
         }
         .buttonStyle(RecorderPressStyle())
         .accessibilityLabel("开始录音")
     }
 
-    private func statBox(label: String, value: String, numeric: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+    private func statInline(label: String, value: String, numeric: Bool = false, dot: Color? = nil) -> some View {
+        HStack(spacing: 5) {
             Text(label)
                 .font(.system(size: 9.5))
-                .tracking(0.6)
-                .foregroundColor(.white.opacity(0.34))
+                .tracking(0.5)
+                .foregroundColor(.white.opacity(0.36))
+            if let dot {
+                Circle().fill(dot).frame(width: 5, height: 5)
+            }
             Text(value)
-                .font(numeric ? YJNum.ticket(16, bold: true) : .system(size: 16, weight: .bold))
-                .foregroundColor(.white.opacity(0.92))
+                .font(numeric ? YJNum.ticket(12.5, bold: true) : .system(size: 12.5, weight: .semibold))
+                .foregroundColor(.white.opacity(0.9))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 20)
     }
 
-    private var statDivider: some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.08))
-            .frame(width: 1, height: 26)
+    private var dotSep: some View {
+        Circle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 2.5, height: 2.5)
+            .padding(.horizontal, 10)
+    }
+}
+
+/// 从圆心往外推的波纹。每一圈自己起自己的动画，相位靠 delay 错开，
+/// 不用 repeatForever(autoreverses:) —— 那个在延迟上会抖。
+private struct PulseRings: View {
+    let diameter: CGFloat
+    let color: Color
+    var rings: Int = 3
+    var period: Double = 2.7
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<rings, id: \.self) { i in
+                PulseRing(diameter: diameter,
+                          color: color,
+                          period: period,
+                          delay: period / Double(rings) * Double(i))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct PulseRing: View {
+    let diameter: CGFloat
+    let color: Color
+    let period: Double
+    let delay: Double
+
+    @State private var run = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle()
+            .stroke(color.opacity(0.55), lineWidth: 1.4)
+            .frame(width: diameter, height: diameter)
+            .scaleEffect(run ? 1.54 : 0.94)
+            .opacity(run ? 0 : 0.55)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeOut(duration: period).repeatForever(autoreverses: false).delay(delay)) {
+                    run = true
+                }
+            }
     }
 }
 
@@ -1220,11 +1378,11 @@ var body: some View {
             searchBar
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    sectionLabel("归纳分类", top: 18)
+                    sectionLabel("归纳分类")
                     sceneGrid
-                    sectionLabel("最新录音", top: 20)
+                    sectionLabel("最新录音")
                     latestCard
-                    sectionLabel("下滑查看更多", top: 24)
+                    sectionHint("下滑查看更多")
                     recordsList
                 }
             }
@@ -1342,12 +1500,25 @@ var body: some View {
         .padding(.top, 16)
     }
 
-    private func sectionLabel(_ text: String, top: CGFloat) -> some View {
+    /// 区块标题只有一种样子：14 号粗体、字距 0.3、上边 24 —— 这一页和首页用的是同一条。
+    private func sectionLabel(_ text: String, top: CGFloat = 24) -> some View {
         Text(text)
-            .font(.system(size: 15, weight: .bold))
+            .font(.system(size: 14, weight: .bold))
+            .tracking(0.3)
             .foregroundColor(.yjInk)
             .padding(.horizontal, 20)
             .padding(.top, top)
+    }
+
+    /// 提示行（「下滑查看更多」）不是标题，是小标签：小一号、字距拉开、灰。
+    private func sectionHint(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .medium))
+            .tracking(1.8)
+            .foregroundColor(.yjMuted)
+            .padding(.horizontal, 20)
+            .padding(.top, 24)
+            .padding(.bottom, 6)
     }
 
     /// 四个场景分四格：颜色是分类，不是装饰。点一格只看那一类，再点一次退回全部。
@@ -1407,8 +1578,8 @@ var body: some View {
         .padding(.vertical, 22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            // 32 点：在 430 的点宽上折回参考稿的 29pt。
-            RoundedRectangle(cornerRadius: 32, style: .continuous)
+            // 24 点：照着参考稿那张白卡的圆角折过来的，卡片一大就往上加，就又不是它了。
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(Color.yjInkDeep)
         )
         .overlay(alignment: .topTrailing) {
@@ -1529,6 +1700,19 @@ var body: some View {
 /// 一格场景纸。四格并排就是这一页的「柜子」：颜色认场景，日期认最近一次。
 /// 哑光纸的要点是「没有高光」—— 只有一层从上到下的薄渐变加一条压底的暗边。
 /// 玻璃那套（描边、内高光、扫光）会让「证据」两个字看着轻飘。
+/// 四个场景各有一张照片：工资条、信封小票、门锁、工牌。
+/// 放照片不是装饰 —— 八十点宽的格子里，一张图比两个字更快认出来。
+private extension SceneKind {
+    var photoName: String {
+        switch self {
+        case .salary: return "scene_salary"
+        case .refund: return "scene_refund"
+        case .rent:   return "scene_rent"
+        case .resign: return "scene_resign"
+        }
+    }
+}
+
 private struct ScenePaperTile: View {
     let kind: SceneKind
     /// 这一类攒了几份。写在格子上层、字号压到 34 —— 一眼先看见「这一类有多少」，
@@ -1541,32 +1725,57 @@ private struct ScenePaperTile: View {
     private var tone: (Color, Color) {
         switch kind {
         case .salary:
-            return (Color(red: 0.788, green: 0.431, blue: 0.329), Color(red: 0.639, green: 0.337, blue: 0.259))
+            return (Color(red: 0.62, green: 0.32, blue: 0.25), Color(red: 0.46, green: 0.22, blue: 0.17))
         case .refund:
-            return (Color(red: 0.427, green: 0.655, blue: 0.588), Color(red: 0.325, green: 0.525, blue: 0.471))
+            return (Color(red: 0.24, green: 0.44, blue: 0.38), Color(red: 0.15, green: 0.32, blue: 0.27))
         case .rent:
-            return (Color(red: 0.455, green: 0.537, blue: 0.694), Color(red: 0.353, green: 0.420, blue: 0.553))
+            return (Color(red: 0.27, green: 0.35, blue: 0.52), Color(red: 0.17, green: 0.24, blue: 0.38))
         case .resign:
-            return (Color(red: 0.522, green: 0.435, blue: 0.612), Color(red: 0.408, green: 0.341, blue: 0.482))
+            return (Color(red: 0.36, green: 0.28, blue: 0.46), Color(red: 0.25, green: 0.19, blue: 0.34))
         }
     }
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            LinearGradient(colors: [tone.0, tone.1], startPoint: .topLeading, endPoint: .bottomTrailing)
-            // 透亮：光从上面落下来，纸上先亮一层再往下沉 —— 不是磨砂玻璃那种高光边。
-            LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.02)],
+            // 底下是一张真照片：工资条、信封、门锁、工牌。
+            // 一张图比两个字快 —— 八十点宽，眼睛先认形状，再认字。
+            Image(kind.photoName)
+                .resizable()
+                .scaledToFill()
+                .scaleEffect(1.12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            // 色罩把照片归到这一类的那口颜色里：不是给照片上色，是把照片压进这个色调。
+            LinearGradient(colors: [tone.0.opacity(0.26), tone.1.opacity(0.46)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            // 毛玻璃盖上去：糊掉细节，留下光影。这才是「隔着玻璃看东西」。
+            Rectangle().fill(.ultraThinMaterial).opacity(0.40)
+            RadialGradient(colors: [Color.white.opacity(0.46), Color.white.opacity(0)],
+                           center: UnitPoint(x: 0.14, y: 0.02), startRadius: 1, endRadius: 120)
+            RadialGradient(colors: [tone.0.opacity(0.58), tone.0.opacity(0)],
+                           center: UnitPoint(x: 0.90, y: 0.98), startRadius: 1, endRadius: 106)
+            // 斜着扫过的一道反光：这是玻璃的签名。没有它，前面几层只是一块染了色的毛玻璃。
+            LinearGradient(
+                stops: [
+                    .init(color: Color.clear, location: 0.30),
+                    .init(color: Color.white.opacity(0.26), location: 0.45),
+                    .init(color: Color.white.opacity(0.04), location: 0.56),
+                    .init(color: Color.clear, location: 0.68)
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(colors: [Color.white.opacity(0.16), .clear],
                            startPoint: .top, endPoint: .center)
-            LinearGradient(colors: [.clear, Color.black.opacity(0.13)], startPoint: .center, endPoint: .bottom)
+            LinearGradient(colors: [.clear, Color.black.opacity(0.07)], startPoint: .center, endPoint: .bottom)
 
             VStack(alignment: .leading, spacing: 0) {
                 Capsule()
                     .fill(Color.white.opacity(0.55))
-                    .frame(width: 15, height: 1.5)
+                    .frame(width: 12, height: 1.5)
                 Text(kind.displayName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(2.4)
-                    .foregroundColor(.white.opacity(0.95))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundColor(.white)
+                    .shadow(color: Color.black.opacity(0.16), radius: 2, y: 1)
                     .padding(.top, 8)
                 Spacer(minLength: 0)
                 Rectangle()
@@ -1575,29 +1784,39 @@ private struct ScenePaperTile: View {
                     .padding(.bottom, 9)
                 HStack(alignment: .lastTextBaseline, spacing: 4) {
                     Text("\(count)")
-                        .font(.custom("DINAlternate-Bold", size: 34))
+                        .font(.custom("DINAlternate-Bold", size: 24))
                         .foregroundColor(.white)
+                        .shadow(color: Color.black.opacity(0.18), radius: 2, y: 1)
                     Text("份")
-                        .font(.system(size: 11, weight: .medium))
-                        .tracking(0.8)
-                        .foregroundColor(.white.opacity(0.62))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .tracking(0.6)
+                        .foregroundColor(.white.opacity(0.84))
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.top, 12)
-            .padding(.bottom, 11)
+            .padding(.horizontal, 9)
+            .padding(.top, 10)
+            .padding(.bottom, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(height: 116)
+        // 一排四个：每格只有 80 点宽，高定在 100 —— 再高就从「柜子」变成「卡片墙」。
+        .frame(height: 100)
         .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-        // 一圈极白的边：色块原来像贴纸，压了这圈才像一张透了光的纸。
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        // 边缘这圈渐变白是玻璃的「厚度」：左上最亮，右下收暗，才不像一张贴纸。
         .overlay(
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.55), location: 0.00),
+                            .init(color: Color.white.opacity(0.12), location: 0.45),
+                            .init(color: Color.white.opacity(0.30), location: 1.00)
+                        ],
+                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(active ? Color.yjInk.opacity(0.55) : Color.clear, lineWidth: 1.6)
         )
         .shadow(color: Color.yjInkDeep.opacity(0.10), radius: 12, x: 0, y: 5)
@@ -1667,9 +1886,12 @@ struct RecordRow: View {
                     if doc.isDemo { DemoTiny() }
                 }
 
-                HStack(spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
                     if let money = moneyText {
+                        // 数字统一用票据体，中文统一用系统体 —— 同一条信息里两套字各管一段。
                         Text(money)
+                            .font(YJNum.ticket(10.5, bold: true))
+                            .foregroundColor(.yjInk.opacity(0.72))
                         Text("·")
                     }
                     Text(countText)
@@ -2762,8 +2984,8 @@ struct StatBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(key).font(.system(size: 10.5)).tracking(1).foregroundColor(.yjMuted)
-            Text(value).font(.system(size: 15, weight: .medium)).foregroundColor(.yjInk)
+            Text(key).font(.system(size: 9.5)).tracking(1.2).foregroundColor(.yjMuted)
+            Text(value).font(.system(size: 13.5, weight: .semibold)).foregroundColor(.yjInk)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 12)
