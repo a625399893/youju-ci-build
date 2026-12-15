@@ -258,7 +258,16 @@ struct RootView: View {
             SettingsSheet(state: state)
         }
         .sheet(isPresented: $showHistory) {
-            HistoryView(state: state)
+            // iOS 18 起，sheet 的默认尺寸会「按内容固有宽度」算。
+            // 这一页的列表行是一条不换行的长文本（场景 · 日期 · 金额 · 条数），
+            // 固有宽度能到 480 —— sheet 就真按 480 铺，比屏幕还宽，两边各被裁掉 40，
+            // 「证据」的言字旁和左上那颗返回钮一直少一块，根子在这儿。
+            // 明确要整页：宽度就由屏幕说了算。
+            if #available(iOS 18.0, *) {
+                HistoryView(state: state).presentationSizing(.page)
+            } else {
+                HistoryView(state: state)
+            }
         }
         .fileImporter(
             isPresented: $state.showHomePicker,

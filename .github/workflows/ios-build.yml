@@ -133,12 +133,16 @@ jobs:
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
             sleep 9
             xcrun simctl io "$UDID" screenshot "shots/$shot.png"
-            # 白屏兜底：第二次 launch 的首帧有时没画出来，png 会小得离谱。
-            # 不到 200KB 就再等 4 秒重截一次 —— 宁可多花 4 秒，别交一张白图。
+            # 白屏兜底：png 小于 200KB 基本就是没画出东西，重来一次。
             SIZE=$(stat -f%z "shots/$shot.png" 2>/dev/null || echo 0)
             if [ "$SIZE" -lt 200000 ]; then
-              echo "文件只有 ${SIZE}B，补拍"
-              sleep 4
+              # 白屏有两种：首帧没画出来，或者进程压根没起来（simctl launch 偶尔空手而归）。
+              # 原地再截治不了第二种，得重新拉一次。
+              echo "$shot.png 只有 ${SIZE}B，重启后再截"
+              xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+              sleep 2
+              xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
+              sleep 10
               xcrun simctl io "$UDID" screenshot "shots/$shot.png"
             fi
             echo "截了 $shot"
@@ -146,17 +150,21 @@ jobs:
           xcrun simctl terminate "$UDID" com.youju.app || true
           # 深色那套是独立主题，只截浅色等于没验。切外观再走一遍，文件名带 dark- 前缀。
           xcrun simctl ui "$UDID" appearance dark
-          for shot in home evidence; do
+          for shot in home evidence history; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
             sleep 9
             xcrun simctl io "$UDID" screenshot "shots/dark-$shot.png"
-            # 白屏兜底：第二次 launch 的首帧有时没画出来，png 会小得离谱。
-            # 不到 200KB 就再等 4 秒重截一次 —— 宁可多花 4 秒，别交一张白图。
+            # 白屏兜底：png 小于 200KB 基本就是没画出东西，重来一次。
             SIZE=$(stat -f%z "shots/dark-$shot.png" 2>/dev/null || echo 0)
             if [ "$SIZE" -lt 200000 ]; then
-              echo "文件只有 ${SIZE}B，补拍"
-              sleep 4
+              # 白屏有两种：首帧没画出来，或者进程压根没起来（simctl launch 偶尔空手而归）。
+              # 原地再截治不了第二种，得重新拉一次。
+              echo "dark-$shot.png 只有 ${SIZE}B，重启后再截"
+              xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+              sleep 2
+              xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
+              sleep 10
               xcrun simctl io "$UDID" screenshot "shots/dark-$shot.png"
             fi
             echo "截了 dark-$shot"
