@@ -226,22 +226,37 @@ struct RootView: View {
             }
         }
         .background((isDarkStep ? Color.yjInkDeep : Color.yjPaper).ignoresSafeArea())
-        .background(GeometryReader { g in
-            Color.clear.onAppear {
-                NSLog("[YJ] root w=%.1f screen=%.1f", g.size.width, YJLayout.screenWidth)
-            }
-        })
         // 录音页连状态栏一起压黑，白字才不刺眼。
         .preferredColorScheme(isDarkStep ? .dark : nil)
         .overlay(alignment: .bottom) {
             if state.step == .home {
-                BottomNav(
-                    active: .record,
-                    onRecord: { state.startRecording() },
-                    onImport: { state.showHomePicker = true },
-                    onEvidence: { showHistory = true }
-                )
-                .padding(.bottom, 2)
+                ZStack(alignment: .bottom) {
+                    // 底部渐隐：导航是半透明的，内容直接从它底下穿过去，
+                    // 会留下一行「读不出又抹不掉」的字，像两块版没对准。
+                    // 先在导航底下把纸色铺浓，越靠近底部越实——玻璃才既透又不脏。
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.yjPaper.opacity(0.00), location: 0.00),
+                            .init(color: Color.yjPaper.opacity(0.62), location: 0.42),
+                            .init(color: Color.yjPaper.opacity(0.94), location: 0.72),
+                            .init(color: Color.yjPaper, location: 1.00)
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: 148)
+                    // 往下多铺一截，盖住 home indicator 那条安全区，
+                    // 否则导航下缘会露出一条硬边。
+                    .offset(y: 34)
+                    .allowsHitTesting(false)
+
+                    BottomNav(
+                        active: .record,
+                        onRecord: { state.startRecording() },
+                        onImport: { state.showHomePicker = true },
+                        onEvidence: { showHistory = true }
+                    )
+                    .padding(.bottom, 2)
+                }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -526,6 +541,8 @@ private struct NavGlyphShape: Shape {
 }
 
 private struct BottomNav: View {
+    @Environment(\.colorScheme) private var scheme
+    private var isDark: Bool { scheme == .dark }
     let active: NavSlot
     let onRecord: () -> Void
     let onImport: () -> Void
@@ -545,7 +562,7 @@ private struct BottomNav: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .tracking(0.5)
                 }
-                .foregroundColor(Color.white.opacity(0.92))
+                .foregroundColor(navInk(true))
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -561,18 +578,35 @@ private struct BottomNav: View {
         .background {
             ZStack {
                 Capsule(style: .continuous).fill(.ultraThinMaterial)
-                Capsule(style: .continuous).fill(Color.yjInkDeep.opacity(0.74))
+                // 白天这层是纸色，不是墨色：导航要浮在纸上，就不该把纸挡掉。
+                // 夜里反过来，压一层近黑，把底下的页面关在后面。
+                Capsule(style: .continuous)
+                    // 底下有渐隐接着，0.68 就够了：透到能看见纸，
+                    // 但不至于让滚过去的标题在导航上留影子。
+                    // 白天纯白、夜里比页面亮一档：玻璃得先比身后的纸亮，
+                    // 才谈得上「浮着」。同色只会读成一张贴纸。
+                    .fill(yjDyn("FFFFFF", "14171B").opacity(isDark ? 0.82 : 0.86))
                 Capsule(style: .continuous)
                     .fill(
                         LinearGradient(
                             stops: [
-                                .init(color: Color.white.opacity(0.15), location: 0.00),
-                                .init(color: Color.white.opacity(0.03), location: 0.34),
+                                .init(color: (isDark ? Color.white : Color.black)
+                                    .opacity(isDark ? 0.15 : 0.03), location: 0.00),
+                                .init(color: Color.clear, location: 0.34),
                                 .init(color: Color.clear, location: 0.62),
-                                .init(color: Color.white.opacity(0.04), location: 1.00)
+                                .init(color: (isDark ? Color.white : Color.black)
+                                    .opacity(isDark ? 0.04 : 0.015), location: 1.00)
                             ],
                             startPoint: .topLeading, endPoint: .bottomTrailing)
                     )
+                // 底边沉一道暗：玻璃下缘比上缘厚，这一笔就是厚度本身。
+                Capsule(style: .continuous)
+                    .fill(LinearGradient(
+                        stops: [
+                            .init(color: Color.clear, location: 0.70),
+                            .init(color: Color.black.opacity(isDark ? 0.00 : 0.05), location: 1.00)
+                        ],
+                        startPoint: .top, endPoint: .bottom))
             }
         }
         // 边缘那圈渐变白：玻璃的「折射」全靠它，粗细只有 1pt，看得见就过头了。
@@ -581,16 +615,39 @@ private struct BottomNav: View {
                 .strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.28), location: 0.00),
-                            .init(color: Color.white.opacity(0.06), location: 0.42),
-                            .init(color: Color.white.opacity(0.13), location: 1.00)
+                            .init(color: (isDark ? Color.white : Color.black)
+                                .opacity(isDark ? 0.28 : 0.10), location: 0.00),
+                            .init(color: (isDark ? Color.white : Color.black)
+                                .opacity(isDark ? 0.06 : 0.04), location: 0.42),
+                            .init(color: (isDark ? Color.white : Color.black)
+                                .opacity(isDark ? 0.13 : 0.07), location: 1.00)
                         ],
                         startPoint: .topLeading, endPoint: .bottomTrailing),
                     lineWidth: 1)
         }
-        .shadow(color: Color.yjInkDeep.opacity(0.26), radius: 24, y: 12)
-        .shadow(color: Color.black.opacity(0.10), radius: 3, y: 1)
+        // 上半圈一道白光铺面：玻璃被上方光源打到的那个面。
+        // 白天它几乎是白纸上的唯一线索，缺了就是一块白塑料。
+        .overlay {
+            Capsule(style: .continuous)
+                .fill(LinearGradient(
+                    stops: [
+                        .init(color: Color.white.opacity(isDark ? 0.10 : 0.90), location: 0.00),
+                        .init(color: Color.clear, location: 0.50)
+                    ],
+                    startPoint: .top, endPoint: .bottom))
+                .allowsHitTesting(false)
+        }
+        // 投影收近、压重：散得太开是「雾」，贴着底边才是「悬着」。
+        .shadow(color: Color.yjInkDeep.opacity(isDark ? 0.45 : 0.20), radius: 18, y: 9)
+        .shadow(color: Color.black.opacity(isDark ? 0.25 : 0.07), radius: 4, y: 1.5)
         .padding(.horizontal, 20)
+    }
+
+    /// 导航上的字和图标：白天是墨，夜里是白。中间那条玻璃自己不变调，
+    /// 只有字和图标翻过来，所以两种主题下的层级关系是一致的。
+    private func navInk(_ on: Bool) -> Color {
+        if isDark { return on ? .white : Color.white.opacity(0.42) }
+        return on ? Color.yjInk : Color.yjInk.opacity(0.42)
     }
 
     private func slot(glyph: NavGlyph.Kind, title: String, isOn: Bool,
@@ -603,7 +660,7 @@ private struct BottomNav: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .tracking(0.5)
             }
-            .foregroundColor(isOn ? Color.white : Color.white.opacity(0.42))
+            .foregroundColor(navInk(isOn))
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 44)
             // 当前这一格得看得出来：给它一层薄薄的白光垫在底下，
@@ -611,11 +668,14 @@ private struct BottomNav: View {
             .background {
                 if isOn {
                     Capsule(style: .continuous)
-                        .fill(LinearGradient(colors: [Color.white.opacity(0.115), Color.white.opacity(0.035)],
-                                             startPoint: .top, endPoint: .bottom))
+                        .fill(LinearGradient(
+                            colors: isDark ? [Color.white.opacity(0.115), Color.white.opacity(0.035)]
+                                           : [Color.yjInk.opacity(0.055), Color.yjInk.opacity(0.018)],
+                            startPoint: .top, endPoint: .bottom))
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+                                .strokeBorder(isDark ? Color.white.opacity(0.10) : Color.yjInk.opacity(0.05),
+                                              lineWidth: 0.8)
                         )
                         .padding(.horizontal, 2)
                 }
@@ -931,6 +991,7 @@ private struct RecorderCard: View {
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     /// 心跳：中心这颗圆缓慢起伏，像有人还在说话。
     @State private var beat = false
 
@@ -1005,10 +1066,13 @@ private struct RecorderCard: View {
                     }
                 }
                 // 这块原本钉 178，可波纹那层本身就有 206 高，超出去的 14 点
-                // 上下各溢一半，往下正好糊在分隔线和统计行上。高度跟着波纹走，
-                // 卡也就跟着长高了。
-                .frame(height: 206)
-                .padding(.top, 14)
+                // 上下各溢一半，往下正好糊在分隔线和统计行上。高度跟着波纹走。
+                // 现在是 224：卡往上抬了 4 点留白，圆往下压 6 点 ——
+                // 圆心落在离卡顶 141 的位置，比几何正中低一点，视觉上才不飘。
+                .frame(height: 224)
+                // 负值才是往上。这块居中的圆心落在 147，往上一提正好 141。
+                .offset(y: -6)
+                .padding(.top, 20)
                 .onAppear { beat = true }
 
                 // 三件事并排一行：标签小半号、数字和字统一同一个字号。
@@ -1025,34 +1089,37 @@ private struct RecorderCard: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 22)
-                .padding(.top, 20)
-                .padding(.bottom, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 13)
                 .overlay(alignment: .top) {
                     Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
                 }
             }
             .padding(.top, 14)
-            // 底色换成本场景的照片，跟证据页那排格子同一套料：一张实拍、压到能读字。
-            // 压得比格子狠 —— 格子上只有两行小字，这儿压着一颗红圆和整行白字，
-            // 照片一露亮，字就浮不起来。
             .background {
-                // 必须用 GeometryReader 把照片钉死在这个卡的尺寸上。
-                // 直接丢进 ZStack，scaledToFill 的方图会按自己的理想尺寸把 ZStack 撑到
-                // 三百多高，background 超出前景的部分照样画出来 —— 表现就是卡上下各探出
-                // 一截，压住副标题和下面「最近的录音」。
-                GeometryReader { geo in
-                    ZStack {
+                ZStack {
+                    // 底子还是那块纯黑。照片不再压在上面当背景，只当一层极淡的材质。
+                    yjDyn("060504", "1C1F24")
+
+                    // 照片只留 5%：整块卡的明暗微微起伏，能感觉到桌面上有点东西，
+                    // 但认不出是什么 —— 一过 10% 就能看出纸和手，眼睛会去辨认它，
+                    // 这颗红圆就不再是屏幕上唯一的焦点。
+                    //
+                    // 必须用 GeometryReader 把照片钉死在这个卡的尺寸上：
+                    // 直接丢进 ZStack，fill 的方图会按自己的理想尺寸把 ZStack 撑到
+                    // 三百多高，background 超出前景的部分照样画出来，卡上下各探出一截，
+                    // 压住副标题和下面「最近的录音」。
+                    GeometryReader { geo in
                         Image(scene.photoName)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
-                        Color.black.opacity(0.50)
-                        LinearGradient(
-                            colors: [Color.black.opacity(0.08), Color.black.opacity(0.50)],
-                            startPoint: .top, endPoint: .bottom
-                        )
                     }
+                    // 深色卡底从 060504 提到 1C1F24 之后，同样 5% 的照片会显出来 ——
+                    // 底色亮了，那层极淡的明暗就有了着落，右下角的桌面轮廓能认出来。
+                    // 所以夜里再压一档，浅色仍是 5%。
+                    .opacity(scheme == .dark ? 0.03 : 0.05)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 24))
             }
@@ -1126,7 +1193,9 @@ private struct PulseRing: View {
         Circle()
             .stroke(color.opacity(0.55), lineWidth: 1.4)
             .frame(width: diameter, height: diameter)
-            .scaleEffect(run ? 1.54 : 0.94)
+            // 1.54 那档扩到 206，红圆上移后会从标题行底下穿过去。
+            // 收到 1.40（188），最外圈落在字下沿之外。
+            .scaleEffect(run ? 1.40 : 0.94)
             .opacity(run ? 0 : 0.55)
             .onAppear {
                 guard !reduceMotion else { return }
@@ -1137,8 +1206,9 @@ private struct PulseRing: View {
     }
 }
 
-/// 话筒：四段拼的（头、支架、杆、底座），两侧各一道声波。
-/// 它是静的 —— 首页是待机页，图标一动就会被读成「正在监听」。
+/// 话筒：四段拼的（头、支架、杆、底座）。
+/// 两侧原本各挂两道声波，现在撤了 —— 一颗圆里塞四道弧，读起来像雷达不像话筒。
+/// 它是静的：首页是待机页，图标一动就会被读成「正在监听」。
 /// 呼吸交给底下那颗红和它化开的雾，话筒只负责被照红。
 private struct MicGlyph: View {
     var size: CGFloat = 48
@@ -1146,28 +1216,9 @@ private struct MicGlyph: View {
     private var u: CGFloat { size / 46 }
 
     var body: some View {
-        ZStack {
-            wave(frame: 20, offsetX: 9.0, opacity: 0.72, line: 2.1)
-            wave(frame: 29, offsetX: 11.0, opacity: 0.40, line: 2.0)
-            wave(frame: 20, offsetX: 9.0, opacity: 0.72, line: 2.1)
-                .scaleEffect(x: -1)
-            wave(frame: 29, offsetX: 11.0, opacity: 0.40, line: 2.0)
-                .scaleEffect(x: -1)
-
-            microphone
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-
-    /// -58° 到 -16°：trim 从 3 点方向顺时针量，换算成 302/360 到 344/360。
-    private func wave(frame: CGFloat, offsetX: CGFloat, opacity: Double, line: CGFloat) -> some View {
-        Circle()
-            .trim(from: 302.0 / 360.0, to: 344.0 / 360.0)
-            .stroke(Color.white.opacity(opacity),
-                    style: StrokeStyle(lineWidth: line * u, lineCap: .round))
-            .frame(width: frame * u, height: frame * u)
-            .offset(x: offsetX * u)
+        microphone
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 
     /// 头、支架、杆、底座四段拼的：头比支架窄一档，才看得出是话筒，而不是一颗胶囊。
@@ -1175,7 +1226,9 @@ private struct MicGlyph: View {
         ZStack {
             Capsule()
                 .frame(width: 16 * u, height: 24 * u)
-                .offset(y: -8 * u)
+                // 原来是 -8u，话筒头悬在支架上方，底边只沾到半圆的两个端点，
+                // 中段空着，看着上下断开。压到 -6u，底边伸进弧里约 2。
+                .offset(y: -6 * u)
             Circle()
                 .trim(from: 0, to: 0.5)
                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.5 * u, lineCap: .round))
@@ -1352,6 +1405,7 @@ struct HistoryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var scene: SceneKind? = nil
+    @Environment(\.colorScheme) private var scheme
     @State private var pendingDelete: EvidenceDoc?
     @State private var showDeleteConfirm = false
     /// 排序菜单：按场景、按时间。黑圆和搜索框右边那颗都落到这儿。
@@ -1380,11 +1434,6 @@ var body: some View {
                 // 钉根只把外壳压成 402，里面的 ScrollView 仍按内容的理想宽度长到 422，
                 // 于是最后那格和黑卡照样从右边溢出去 20 点 —— 之前两版都栽在这儿。
                 .frame(width: YJLayout.screenWidth, alignment: .leading)
-                .background(GeometryReader { g in
-                    Color.clear.onAppear {
-                        NSLog("[YJ] scroll content w=%.1f", g.size.width)
-                    }
-                })
             }
             .frame(width: YJLayout.screenWidth)
         }
@@ -1392,11 +1441,6 @@ var body: some View {
         // 「证据」的言字旁和左上那颗返回钮常年少一块。
         // 用屏幕宽度做上限，先把它钉死；同时把真实数值打进日志，下次出包就能核对。
         .frame(maxWidth: YJLayout.screenWidth, alignment: .leading)
-        .background(GeometryReader { g in
-            Color.clear.onAppear {
-                NSLog("[YJ] history w=%.1f screen=%.1f", g.size.width, YJLayout.screenWidth)
-            }
-        })
         .background(Color.yjPaper.ignoresSafeArea())
         // 这一页也要露出同一条导航：人站在「证据」上，那格就应该亮着。
         // 录音那格先关掉这一页再去开录 —— 不关，sheet 会把录音页盖在下面。
@@ -1504,8 +1548,15 @@ var body: some View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
-        .background(Capsule(style: .continuous).fill(Color.yjCard))
-        .overlay(Capsule(style: .continuous).stroke(Color.yjLine, lineWidth: 1))
+        // 透明玻璃：底子是材料，不是一块白。
+        // 纸白底上材料本身几乎无色，边界全靠一圈极淡的墨留住 —— 再淡一点框就没了；
+        // 深夜里反过来，材料压得比页面深一档，靠一圈白勾边。
+        .background { Capsule(style: .continuous).fill(.ultraThinMaterial) }
+        .overlay {
+            Capsule(style: .continuous).strokeBorder(
+                scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.06),
+                lineWidth: 1)
+        }
         .padding(.horizontal, 20)
         .padding(.top, 16)
     }
@@ -1594,7 +1645,7 @@ var body: some View {
         .background(
             // 24 点：照着参考稿那张白卡的圆角折过来的，卡片一大就往上加，就又不是它了。
             RoundedRectangle(cornerRadius: 24)
-                .fill(yjDyn("060504", "17191C"))
+                .fill(yjDyn("060504", "1C1F24"))
         )
         // 深色下页面本身就是近黑，卡不描一圈边就跟背景黏成一片。
         .overlay(
@@ -1740,6 +1791,9 @@ private struct ScenePaperTile: View {
     /// 场景名退到下面当注脚。
     let count: Int
     let active: Bool
+    /// 这一格的东西在夜里要怎么压，跟白天不是一件事，见 body 里那两处。
+    @Environment(\.colorScheme) private var scheme
+    private var isDark: Bool { scheme == .dark }
 
     /// 上浅下深两档。四色都压过饱和与明度，落在「油墨印在纸上」那一段：
     /// 讨薪偏砖、退款偏墨、租房偏靛、离职偏灰紫。
@@ -1766,6 +1820,11 @@ private struct ScenePaperTile: View {
                 .scaleEffect(1.12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
+                // 深色下这张照片几乎抽掉。
+                // 白天它是「隔着玻璃看东西」的那张纸；夜里压着它的那层墨一撤，
+                // 照片自己就会亮起来，四格从「柜子」变成四张缩小图，字反倒不好读。
+                // 留 3% 只是让色块别死平 —— 认场景靠的是底色，不是图。
+                .opacity(isDark ? 0.03 : 1)
             // 色罩把照片归到这一类的那口颜色里：不是给照片上色，是把照片压进这个色调。
             LinearGradient(colors: [tone.0.opacity(0.16), tone.1.opacity(0.30)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -1776,12 +1835,14 @@ private struct ScenePaperTile: View {
                            center: UnitPoint(x: 0.14, y: 0.02), startRadius: 1, endRadius: 104)
             RadialGradient(colors: [tone.0.opacity(0.42), tone.0.opacity(0)],
                            center: UnitPoint(x: 0.90, y: 0.98), startRadius: 1, endRadius: 106)
-            // 斜着扫过的一道反光：这是玻璃的签名。没有它，前面几层只是一块染了色的毛玻璃。
+            // 斜着扫过的一道反光：白天是玻璃的签名，没有它前面几层只是一块染了色的毛玻璃。
+            // 夜里照片已经抽掉了，这道斜光就成了一道没来由的白痕 ——
+            // 它不反光，只是把整块色面斜着切两半，所以深色下整条关掉。
             LinearGradient(
                 stops: [
                     .init(color: Color.clear, location: 0.30),
-                    .init(color: Color.white.opacity(0.11), location: 0.45),
-                    .init(color: Color.white.opacity(0.02), location: 0.56),
+                    .init(color: Color.white.opacity(isDark ? 0 : 0.11), location: 0.45),
+                    .init(color: Color.white.opacity(isDark ? 0 : 0.02), location: 0.56),
                     .init(color: Color.clear, location: 0.68)
                 ],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -1789,7 +1850,9 @@ private struct ScenePaperTile: View {
                            startPoint: .top, endPoint: .center)
             LinearGradient(colors: [.clear, Color.black.opacity(0.30)], startPoint: .center, endPoint: .bottom)
             // 最后压一层薄墨：四格要沉在页面里，不能浮在页面上。
-            Color.black.opacity(0.14)
+            // 深色下必须撤掉：页面本身就是 #0D1013，再压 14% 黑，
+            // 四格比页面还暗，四个颜色全糊成一片灰，「颜色认场景」就没了。
+            Color.black.opacity(isDark ? 0 : 0.14)
 
             VStack(alignment: .leading, spacing: 0) {
                 Capsule()
@@ -1939,7 +2002,10 @@ struct RecordRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color.yjCard)
+        // 列表这一层单独排：深色下用 17191C，比黑卡（1C1F24）低一档。
+        // 不能用 yjCard —— 它深色是 1B1E22，跟黑卡差一个色阶，两个卡就黏成一块，
+        // 看不出「哪张是这一页的主角」。浅色仍是纯白，跟搜索框、圆钮一样。
+        .background(yjDyn("FFFFFF", "17191C"))
         .clipShape(RoundedRectangle(cornerRadius: YJRadius.card, style: .continuous))
         .shadow(color: Color.yjInkDeep.opacity(0.05), radius: 10, y: 4)
         .padding(.bottom, 10)
