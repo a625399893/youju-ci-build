@@ -245,6 +245,12 @@ jobs:
             [ -f "$f" ] && cp "$f" "$(basename "$f")" || true
           done
           [ -f "$GITHUB_WORKSPACE/build/YouJu-unsigned.ipa" ] && cp "$GITHUB_WORKSPACE/build/YouJu-unsigned.ipa" . || true
+          # 模拟器截图以前只进 artifact，构建机没有 API token 下不了 artifact，等于白截。
+          # 原件跟着 ipa 一起推到分支，用 git 就能取。
+          if [ -d "$GITHUB_WORKSPACE/shots" ]; then
+            tar czf "$PWD/shots.tgz" -C "$GITHUB_WORKSPACE" shots
+            ls -lh shots.tgz
+          fi
           git add -A
           git commit -q -m "ci: $JOB $GITHUB_SHA" || true
           git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:ci-$JOB
