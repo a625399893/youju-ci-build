@@ -244,6 +244,13 @@ struct RootView: View {
         .onOpenURL { url in
             state.receiveExternalAudio(url)
         }
+        // 「证据列表」是 sheet，不是 step 里的页。截图要专门从这儿拉起来，
+        // 否则四格那一排永远没人见过它真机上长什么样。
+        .onAppear {
+            guard AppState.isShot,
+                  ProcessInfo.processInfo.arguments.contains("history") else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showHistory = true }
+        }
         // 启动时问一句服务端「识别要不要花钱」，首页那个按钮上要写清楚。
         // 没配服务端就立刻返回，不产生任何请求。
         .task { await state.refreshServerCost() }
@@ -622,7 +629,7 @@ struct HomeView: View {
     /// 但摊开在首屏会挤掉真正的按钮，所以给一个能展开的入口。
     @State private var showWhere = false
     /// 进场只跑一次。每次回首页都重播一遍，就成动画片了。
-    @State private var appeared = AppState.isShot
+    @State private var appeared = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

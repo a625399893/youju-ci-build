@@ -128,7 +128,7 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           mkdir -p shots
           # 每页单独起一次：启动参数 YJShot 决定落在哪一页，截图要的是稳定画面
-          for shot in splash intro home homepending importing transcript facts evidence; do
+          for shot in splash home homepending importing transcript facts evidence history; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
             sleep 5
