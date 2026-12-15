@@ -1577,6 +1577,9 @@ var body: some View {
                 .buttonStyle(PressStyle(scale: 0.97))
             }
         }
+        // 四格也钉一下宽度：HStack 里的 .infinity 在嵌套里会多算 20 点，
+        // 第四格就顶着屏幕右边跑出去。给死宽度，四格自然均分。
+        .frame(width: YJLayout.screenWidth - 40)
         .padding(.horizontal, 20)
         .padding(.top, 12)
     }
