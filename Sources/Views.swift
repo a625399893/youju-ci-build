@@ -1036,15 +1036,23 @@ private struct RecorderCard: View {
             // 压得比格子狠 —— 格子上只有两行小字，这儿压着一颗红圆和整行白字，
             // 照片一露亮，字就浮不起来。
             .background {
-                ZStack {
-                    Image(scene.photoName)
-                        .resizable()
-                        .scaledToFill()
-                    Color.black.opacity(0.60)
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.10), Color.black.opacity(0.52)],
-                        startPoint: .top, endPoint: .bottom
-                    )
+                // 必须用 GeometryReader 把照片钉死在这个卡的尺寸上。
+                // 直接丢进 ZStack，scaledToFill 的方图会按自己的理想尺寸把 ZStack 撑到
+                // 三百多高，background 超出前景的部分照样画出来 —— 表现就是卡上下各探出
+                // 一截，压住副标题和下面「最近的录音」。
+                GeometryReader { geo in
+                    ZStack {
+                        Image(scene.photoName)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                        Color.black.opacity(0.50)
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.08), Color.black.opacity(0.50)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 24))
             }
