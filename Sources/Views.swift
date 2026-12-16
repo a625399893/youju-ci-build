@@ -5536,7 +5536,7 @@ struct SettingsSheet: View {
                 if state.openLockSetup {
                     state.openLockSetup = false
                     // 设置页自己还在进场，这会儿立 fullScreenCover 会被吞掉。
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         showPasscodeSetup = true
                     }
                 }
@@ -5569,7 +5569,9 @@ struct SettingsSheet: View {
         // 进来就问一句服务端「识别要不要花钱」。问不到就写「未确认」，不猜。
         .task { await state.refreshServerCost() }
         // 设码：取消就保持原样（开关弹回关），设完才算真正开启。
-        .fullScreenCover(isPresented: $showPasscodeSetup) {
+        // 原来是 sheet 里再套 fullScreenCover —— iOS 对这种嵌套不保证，实测截十次有一次
+        // 什么都不弹。设置页本身就在 NavigationStack 里，推一页进去既稳又符合「往里走」。
+        .navigationDestination(isPresented: $showPasscodeSetup) {
             PasscodeSetupView(
                 onCancel: {
                     showPasscodeSetup = false
@@ -5584,9 +5586,10 @@ struct SettingsSheet: View {
                     faceOn = AppLock.faceIDEnabled
                 }
             )
+            .toolbar(.hidden, for: .navigationBar)
         }
-        // 关锁前先验一次码
-        .sheet(isPresented: $showUnlockToDisable) {
+        // 关锁前先验一次码。同样走导航栈，不和设置页这张 sheet 打架。
+        .navigationDestination(isPresented: $showUnlockToDisable) {
             PasscodeCheckView(
                 title: "关掉应用锁",
                 onPass: {
