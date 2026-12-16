@@ -576,65 +576,73 @@ private struct BottomNav: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 64)
-        // 液态玻璃，四层叠出来，一层都不能省：
-        //   材料糊住身后 → 色层定调 → 受光面给出厚度 → 内反光收住底边。
-        // 再加两道描边：外圈亮边是折射，内圈暗边是玻璃本身的厚度。
+        // 液态玻璃，按 web 那套四层照搬：
+        //   cover  —— 一层很轻的暗罩 + 材料模糊，真身是这块，不是深色板
+        //   reflect —— 左上 6pt、右下 4pt 两圈内柔光，玻璃自己被照亮的那两个面
+        //   sharp  —— 1pt 的锐边，左上 50%、右下 60%，就是折射留在边上的那道光
+        // 底色只要 10~12%，压多了就成塑料；有这几道光，条子自己会立起来。
         .background {
             ZStack {
                 Capsule(style: .continuous).fill(.ultraThinMaterial)
-                // 白天压近黑，夜里换成一层薄白：深色页面上得比页面亮一档，才浮得起来。
+                // cover：白天 12% 暗罩（条子比纸深一点点），夜里换成薄白提一档。
                 Capsule(style: .continuous)
-                    .fill(isDark ? Color.white.opacity(0.07)
-                                 : Color(red: 0.047, green: 0.055, blue: 0.063).opacity(0.86))
-                // 受光面：光从上打下来，上半圈亮、往中间退干净。
-                Capsule(style: .continuous)
-                    .fill(LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(isDark ? 0.20 : 0.32), location: 0.00),
-                            .init(color: Color.white.opacity(isDark ? 0.05 : 0.07), location: 0.26),
-                            .init(color: Color.clear, location: 0.58)
-                        ],
-                        startPoint: .top, endPoint: .bottom))
-                // 内反光：液体在底边最厚，光从那儿折回来一档。
-                Capsule(style: .continuous)
-                    .fill(LinearGradient(
-                        stops: [
-                            .init(color: Color.clear, location: 0.62),
-                            .init(color: Color.white.opacity(isDark ? 0.09 : 0.13), location: 1.00)
-                        ],
-                        startPoint: .top, endPoint: .bottom))
+                    .fill(isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.12))
             }
         }
-        // 外圈：左上最亮、走到底再回一点 —— 玻璃边上的光从来不是均匀一圈。
+        // reflect · 左上
         .overlay {
             Capsule(style: .continuous)
                 .strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(isDark ? 0.30 : 0.44), location: 0.00),
-                            .init(color: Color.white.opacity(0.10), location: 0.34),
-                            .init(color: Color.white.opacity(0.06), location: 0.64),
-                            .init(color: Color.white.opacity(isDark ? 0.16 : 0.26), location: 1.00)
+                            .init(color: Color.white.opacity(isDark ? 0.20 : 0.32), location: 0.00),
+                            .init(color: Color.white.opacity(0.00), location: 0.42)
+                        ],
+                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 6)
+                .blur(radius: 4)
+                .allowsHitTesting(false)
+        }
+        // reflect · 右下
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.clear, location: 0.56),
+                            .init(color: Color.white.opacity(isDark ? 0.16 : 0.28), location: 1.00)
+                        ],
+                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 4)
+                .blur(radius: 3)
+                .allowsHitTesting(false)
+        }
+        // sharp：1pt 锐边，左上 50%、右下 62%
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.50), location: 0.00),
+                            .init(color: Color.white.opacity(isDark ? 0.14 : 0.20), location: 0.45),
+                            .init(color: Color.white.opacity(0.62), location: 1.00)
                         ],
                         startPoint: .topLeading, endPoint: .bottomTrailing),
                     lineWidth: 1)
+                .allowsHitTesting(false)
         }
-        // 内圈暗边：往里收 1pt 再画，玻璃才有厚度；没有它，边上只是一个倒角。
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(Color.black.opacity(isDark ? 0.30 : 0.22), lineWidth: 1)
-                .padding(1)
-        }
-        // 落地影收近、压重：贴着底边才是「悬着」，散开就成了「雾」。
-        .shadow(color: Color.black.opacity(isDark ? 0.44 : 0.16), radius: 16, y: 8)
-        .shadow(color: Color.black.opacity(isDark ? 0.14 : 0.08), radius: 3, y: 1)
+        // 影只有一级 3pt 加一层 22pt 的淡雾 —— 网页上那版几乎没有影子，硬影会毁掉通透。
+        .shadow(color: Color.black.opacity(isDark ? 0.30 : 0.10), radius: 3, y: 1)
+        .shadow(color: Color.black.opacity(isDark ? 0.22 : 0.05), radius: 22, y: 8)
         .padding(.horizontal, 20)
     }
 
-    /// 条子是深玻璃，字就只能是白的；亮着的那格翻成纸白 pill，字跟着翻回墨。
-    /// 两种主题走同一套 —— 灰底白条与白底黑条并排出现，才是层级乱的开始。
+    /// 条子白天是「比纸深一点点的玻璃」，字就翻回墨；夜里反过来，字走白。
+    /// 亮着的那一格永远是白 pill 配墨字 —— 两种主题下都是页面最亮的一块。
     private func navInk(_ on: Bool) -> Color {
-        on ? Color(red: 0.067, green: 0.071, blue: 0.078) : Color.white.opacity(0.74)
+        let ink = Color(red: 0.078, green: 0.086, blue: 0.102)
+        if on { return ink }
+        return isDark ? Color.white.opacity(0.62) : ink.opacity(0.46)
     }
 
     private func slot(glyph: NavGlyph.Kind, title: String, isOn: Bool,
@@ -652,24 +660,12 @@ private struct BottomNav: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .background {
                 if isOn {
-                    // 选中那格翻成纸白 pill —— 条子是深玻璃，只有一块实心的白能压住它。
-                    // 白面上再给三层：顶上一道镜面高光、一圈极细的亮边、一点落地影。
-                    // 少任何一层，它就退回到「贴了块白纸」。
+                    // 选中那格就是一颗纯白的 pill，跟自己那两级轻影浮起来。
+                    // 不再堆高光 —— 条子本身已经够淡，pill 一亮，视线自然落在这儿。
                     Capsule(style: .continuous)
-                        .fill(Color(red: 0.953, green: 0.945, blue: 0.925))
-                        .overlay {
-                            Capsule(style: .continuous)
-                                .fill(LinearGradient(
-                                    colors: [Color.white.opacity(0.40), Color.white.opacity(0.0)],
-                                    startPoint: .top, endPoint: .bottom))
-                        }
-                        .overlay {
-                            Capsule(style: .continuous)
-                                .strokeBorder(LinearGradient(
-                                    colors: [Color.white.opacity(0.85), Color.white.opacity(0.22)],
-                                    startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
-                        }
-                        .shadow(color: Color.black.opacity(0.22), radius: 5, y: 2)
+                        .fill(isDark ? Color(red: 0.937, green: 0.925, blue: 0.906) : Color.white)
+                        .shadow(color: Color.black.opacity(0.10), radius: 8, y: 2)
+                        .shadow(color: Color.black.opacity(0.05), radius: 2, y: 1)
                         .padding(.horizontal, 2)
                 }
             }
