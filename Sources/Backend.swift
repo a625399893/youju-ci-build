@@ -134,11 +134,23 @@ enum BackendError: LocalizedError {
     case noResponse
     case decoding
 
+    /// 服务端报错常常是一段 JSON，原样甩给用户像天书。
+    /// 能抠出 error 字段就只说那一句，抠不出来就截短，别让人对着大括号发呆。
+    static func plain(_ raw: String) -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let data = text.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let reason = (obj["error"] as? String) ?? (obj["detail"] as? String) {
+            return reason
+        }
+        return text.count > 80 ? String(text.prefix(80)) + "…" : text
+    }
+
     var errorDescription: String? {
         switch self {
         case .noAudio:      return "这条是示例数据，没有可上传的音频文件。"
         case .badScheme:    return "后端地址必须是 http(s)，裸域名不行。"
-        case .http(let code, let message): return "服务返回 \(code)：\(message)"
+        case .http(let code, let message): return "服务返回 \(code)：\(BackendError.plain(message))"
         case .server(let message):         return message
         case .timeout:      return "转写超时。音频可能太长，或服务在排队，稍后重试一次。"
         case .noResponse:   return "服务端一直没回应。电脑上的转写服务可能没在跑，或 8710 端口被防火墙挡了。"
@@ -329,13 +341,12 @@ struct RemoteTranscriber: Transcribing {
             let upper = min(lower + Self.chunkSize, data.count)
             let chunk = data.subdata(in: lower..<upper)
 
-            var request = BackendConfig.request(baseURL.appendingPathComponent("v1/transcribe/\(record.uploadId)/part/\(index)"))
-            request.httpMethod = "PUT"
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            request.setValue("bytes \(lower)-\(upper - 1)/\(data.count)", forHTTPHeaderField: "Content-Range")
+            // 切片算出来是空的就别发：服务端会挡 400，一个空包把整份录音断掉，
+            // 用户只看到一屏 JSON。跳过它，缺的那片交给 commit 去说。
+            guard !chunk.isEmpty else { continue }
 
-            let (body, response) = try await upload(request)
-            try HTTP.check(response, body)
+            try await putPart(uploadId: record.uploadId, index: index,
+                              chunk: chunk, lower: lower, total: data.count)
 
             record.sent.append(index)
             UploadLedger.upsert(record, key: ledgerKey)
@@ -350,6 +361,36 @@ struct RemoteTranscriber: Transcribing {
             UploadLedger.remove(key: ledgerKey)
             throw error
         }
+    }
+
+    /// 传一片。原来是「构造完请求直接发」，独独漏了 `httpBody = chunk` ——
+    /// 请求头写着 Content-Range: bytes 0-8388607，身上却是空的，
+    /// 服务端只能报「空分片」。大文件一律走这条路，所以只要文件超过 24MB 就必挂。
+    ///
+    /// 顺手加三次重试：手机在地下车库、电梯里，一次 8MB 的 PUT 很容易被掐断，
+    /// 断了就整份录音作废太亏，抖一下就重来。
+    private func putPart(uploadId: String, index: Int, chunk: Data, lower: Int, total: Int) async throws {
+        var lastError: Error?
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
+            }
+            var request = BackendConfig.request(
+                baseURL.appendingPathComponent("v1/transcribe/\(uploadId)/part/\(index)"))
+            request.httpMethod = "PUT"
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.setValue("bytes \(lower)-\(lower + chunk.count - 1)/\(total)",
+                             forHTTPHeaderField: "Content-Range")
+            request.httpBody = chunk
+            do {
+                let (body, response) = try await upload(request)
+                try HTTP.check(response, body)
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? BackendError.server("第 \(index + 1) 片没传上去，网络不太稳，重试一次。")
     }
 
     private func initUpload(filename: String, size: Int, parts: Int, scene: SceneKind) async throws -> UploadRecord {
