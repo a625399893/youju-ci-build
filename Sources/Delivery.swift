@@ -211,7 +211,11 @@ struct DeliverySheet: View {
 
                     fileList
 
-                    Text("微信一次只发一个附件，会分成 \(package.files.count) 条消息。按 1、2、3 的顺序发。")
+                    // 原来不管几份都写「按 1、2、3 的顺序发」。只有一份时这句话是错的，
+                    // 而且「3」根本不存在 —— 文件少了名字会自动顺延，文案也得跟着走。
+                    Text(package.files.count == 1
+                         ? "微信一次只发一个附件。这一份就是全部，发完就完。"
+                         : "微信一次只发一个附件，会分成 \(package.files.count) 条消息。按 1 到 \(package.files.count) 的顺序发。")
                         .font(.system(size: 11.5))
                         .foregroundColor(.yjMuted)
                         .lineSpacing(3)
@@ -238,6 +242,17 @@ struct DeliverySheet: View {
             sendButton
         }
         .background(Color.yjPaper.ignoresSafeArea())
+        // 固定 0.82 时，只发一份的面板下面空掉小半屏 —— 高度得跟着份数走。
+        .presentationDetents([.fraction(self.detent)])
+    }
+
+    /// 一份一档。数字是量出来的，不是拍的：每份约 96pt，话术卡 180pt。
+    private var detent: CGFloat {
+        switch package.files.count {
+        case 1: return 0.55
+        case 2: return 0.66
+        default: return 0.78
+        }
     }
 
     private var fileList: some View {

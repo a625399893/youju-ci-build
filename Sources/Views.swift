@@ -3999,7 +3999,6 @@ struct EvidenceView: View {
                     SharePresenter.present(pkg.files.map(\.url))
                 }
             }
-            .presentationDetents([.fraction(0.82)])
             .presentationDragIndicator(.hidden)
         }
     }

@@ -573,12 +573,11 @@ struct PasscodeSetupView: View {
             .padding(.horizontal, 30)
             .padding(.top, 10)
 
-            boxes
-                .padding(.top, 30)
+            // 空格子原来紧贴说明文字，和键盘之间空出四百来点，看着像两截断开的。
+            // 把 Spacer 挪到格子前面，格子和键盘连成一组压在下半屏，拇指也够得着。
+            Spacer(minLength: 24)
 
-            // 原来键盘跟着标题一路堆在屏幕上半截，底下空出近三分之一屏。
-            // 拇指够不着，看着也头重脚轻。撑一个 Spacer 把它压到底。
-            Spacer(minLength: 18)
+            boxes
 
             VStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { row in
