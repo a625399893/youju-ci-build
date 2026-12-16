@@ -506,26 +506,31 @@ private struct NavGlyphShape: Shape {
             p.addRoundedRect(in: CGRect(x: rect.minX + 7 * k, y: rect.minY + 1.4 * k,
                                         width: 6 * k, height: 10 * k),
                              cornerSize: CGSize(width: 3 * k, height: 3 * k))
-            // 支架：下半弧
-            p.addArc(center: pt(10, 8.6), radius: 5.8 * k,
+            // 支架：下半弧。
+            // 原来圆心压在 8.6、半径 5.8，弧的两端落在 y=8.6，
+            // 而话筒头的底在 11.4 —— 弧是从话筒腰上横穿过去的，
+            // 所以那枚图标一直像被划了一道。圆心下移到 10、半径 6，
+            // 弧从话筒底两侧包出去，才是一只手托着话筒的样子。
+            p.addArc(center: pt(10, 10), radius: 6 * k,
                      startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
             // 杆与底座
-            p.move(to: pt(10, 14.4))
-            p.addLine(to: pt(10, 18))
-            p.move(to: pt(7.2, 18))
-            p.addLine(to: pt(12.8, 18))
+            p.move(to: pt(10, 16))
+            p.addLine(to: pt(10, 18.2))
+            p.move(to: pt(7.2, 18.2))
+            p.addLine(to: pt(12.8, 18.2))
         case .tray:
-            // 向下箭头
-            p.move(to: pt(10, 1.8))
-            p.addLine(to: pt(10, 11.4))
-            p.move(to: pt(6.2, 7.6))
-            p.addLine(to: pt(10, 11.4))
-            p.addLine(to: pt(13.8, 7.6))
+            // 向下箭头。整组比原来下移 0.8：话筒和盒子都落在 1.6~18.2，
+            // 只有这枚在 1.8~16.6，三个并排时它自己往上飘。
+            p.move(to: pt(10, 2.6))
+            p.addLine(to: pt(10, 12.2))
+            p.move(to: pt(6.2, 8.4))
+            p.addLine(to: pt(10, 12.2))
+            p.addLine(to: pt(13.8, 8.4))
             // 托盘
-            p.move(to: pt(3.4, 13.4))
-            p.addLine(to: pt(3.4, 16.6))
-            p.addLine(to: pt(16.6, 16.6))
-            p.addLine(to: pt(16.6, 13.4))
+            p.move(to: pt(3.4, 14.2))
+            p.addLine(to: pt(3.4, 17.4))
+            p.addLine(to: pt(16.6, 17.4))
+            p.addLine(to: pt(16.6, 14.2))
         case .box:
             // 盒身、顶盖、提手：一眼是「一柜子材料」，不是一个文件
             p.addRoundedRect(in: CGRect(x: rect.minX + 3 * k, y: rect.minY + 7.6 * k,
@@ -567,7 +572,7 @@ private struct BottomNav: View {
                 // 那是「选中态」的墨色 —— 条子一翻深，这格就被涂没了。
                 .foregroundColor(navInk(false))
                 .padding(.vertical, 5)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 50)
             }
             .buttonStyle(PressStyle(scale: 0.93))
             .accessibilityLabel("导入录音")
@@ -575,65 +580,42 @@ private struct BottomNav: View {
             slot(glyph: .box, title: "证据", isOn: active == .evidence, action: onEvidence)
         }
         .padding(.horizontal, 10)
-        .frame(height: 64)
-        // 液态玻璃，按 web 那套四层照搬：
-        //   cover  —— 一层很轻的暗罩 + 材料模糊，真身是这块，不是深色板
-        //   reflect —— 左上 6pt、右下 4pt 两圈内柔光，玻璃自己被照亮的那两个面
-        //   sharp  —— 1pt 的锐边，左上 50%、右下 60%，就是折射留在边上的那道光
-        // 底色只要 10~12%，压多了就成塑料；有这几道光，条子自己会立起来。
+        // 64 的时候整条读起来是「被压扁的一条」，像页脚不像导航。
+        // 加高到 72，pill 跟着长到 50 —— 字和图标一个没动，只是给了条子该有的厚度。
+        .frame(height: 72)
+        // 液态玻璃，照 web 那份 480×77 的 .glass 逐条对：
+//   bg      —— rgba(255,255,255,.12)，是白玻璃不是黑玻璃
+//   inset   —— 顶 1pt 63%、整圈 1pt 21%、底 1pt 17%，三条合成一条渐变边
+//   影      —— 0 2 6 9% 贴地，0 16 40 −12 22% 悬空，就这两级
+// 那三条 inset 在 SwiftUI 里没有内阴影，用一条 1pt 渐变描边等效
+// （上沿最亮、落到侧面 21%、下沿回到 17%），圆角处的过渡比三段拼接更顺。
+// 深色下白罩降到 8%：近黑底上 12% 会糊成一块灰板，把选中那颗白 pill 吃掉。
+// 没搬的是三通道色散折射（45/34/23）—— iOS 没有 backdrop 位移滤镜，
+// 且条子背后是纯纸色，位移出来还是同一个纯色。
         .background {
             ZStack {
                 Capsule(style: .continuous).fill(.ultraThinMaterial)
-                // cover：白天 12% 暗罩（条子比纸深一点点），夜里换成薄白提一档。
                 Capsule(style: .continuous)
-                    .fill(isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.12))
+                    .fill(Color.white.opacity(isDark ? 0.08 : 0.12))
             }
         }
-        // reflect · 左上
         .overlay {
             Capsule(style: .continuous)
                 .strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(isDark ? 0.20 : 0.32), location: 0.00),
-                            .init(color: Color.white.opacity(0.00), location: 0.42)
+                            .init(color: Color.white.opacity(isDark ? 0.46 : 0.63), location: 0.00),
+                            .init(color: Color.white.opacity(isDark ? 0.16 : 0.21), location: 0.55),
+                            .init(color: Color.white.opacity(isDark ? 0.13 : 0.17), location: 1.00)
                         ],
-                        startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 6)
-                .blur(radius: 4)
-                .allowsHitTesting(false)
-        }
-        // reflect · 右下
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.clear, location: 0.56),
-                            .init(color: Color.white.opacity(isDark ? 0.16 : 0.28), location: 1.00)
-                        ],
-                        startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 4)
-                .blur(radius: 3)
-                .allowsHitTesting(false)
-        }
-        // sharp：1pt 锐边，左上 50%、右下 62%
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(0.50), location: 0.00),
-                            .init(color: Color.white.opacity(isDark ? 0.14 : 0.20), location: 0.45),
-                            .init(color: Color.white.opacity(0.62), location: 1.00)
-                        ],
-                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                        startPoint: .top, endPoint: .bottom),
                     lineWidth: 1)
                 .allowsHitTesting(false)
         }
-        // 影只有一级 3pt 加一层 22pt 的淡雾 —— 网页上那版几乎没有影子，硬影会毁掉通透。
-        .shadow(color: Color.black.opacity(isDark ? 0.30 : 0.10), radius: 3, y: 1)
-        .shadow(color: Color.black.opacity(isDark ? 0.22 : 0.05), radius: 22, y: 8)
+        // 影两级，跟 web 一样：近的只交代「压在纸上」，远的那层 −12 扩散在
+        // SwiftUI 里没有，靠把 y 偏移植到 8 换同样的感觉。
+        .shadow(color: Color.black.opacity(0.09), radius: 3, y: 1)
+        .shadow(color: Color.black.opacity(0.22), radius: 16, y: 8)
         .padding(.horizontal, 20)
     }
 
@@ -657,16 +639,46 @@ private struct BottomNav: View {
             }
             .foregroundColor(navInk(isOn))
             .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 50)
             .background {
                 if isOn {
-                    // 选中那格就是一颗纯白的 pill，跟自己那两级轻影浮起来。
-                    // 不再堆高光 —— 条子本身已经够淡，pill 一亮，视线自然落在这儿。
-                    Capsule(style: .continuous)
-                        .fill(isDark ? Color(red: 0.937, green: 0.925, blue: 0.906) : Color.white)
-                        .shadow(color: Color.black.opacity(0.10), radius: 8, y: 2)
-                        .shadow(color: Color.black.opacity(0.05), radius: 2, y: 1)
-                        .padding(.horizontal, 2)
+                    // 浅色这边是一块「玻璃里的玻璃」：材料打底、白 42% 提亮。
+                    // 原来这里是实心 Color.white，两块实心白叠在一起，pill 成了一块
+                    // 贴死在条子上的板 —— 底下什么都透不上来，看着也撑。
+                    // 换成材料 + 白之后，透过它能看见底下那行列表和条子自己的白。
+                    // 宽度 100（左右各让 5.5）：88 太窄像一枚扣子，104 又顶回贴边，
+                    // 100 是它既不撑满、也不缩成扣子的那一档。
+                    //
+                    // 深色不走这条：近黑底上 62% 白只能落成一块灰，墨字压上去就闷了，
+                    // 而且深色页面底下本来就没有东西可透 —— 通透在那儿是没有意义的。
+                    // 所以深色回到实心米白，让选中那格成为整条上最亮的一块。
+                    if isDark {
+                        Capsule(style: .continuous)
+                            .fill(Color(red: 0.937, green: 0.925, blue: 0.906))
+                            .shadow(color: Color.black.opacity(0.22), radius: 8, y: 2)
+                            .shadow(color: Color.black.opacity(0.10), radius: 2, y: 1)
+                            .padding(.horizontal, 5.5)
+                    } else {
+                        ZStack {
+                            Capsule(style: .continuous).fill(.ultraThinMaterial)
+                            Capsule(style: .continuous)
+                                .fill(Color.white.opacity(0.42))
+                        }
+                        // 它自己的一条亮边：上沿 90%、下沿 52%，就是这块玻璃的厚度。
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: Color.white.opacity(0.90), location: 0.00),
+                                            .init(color: Color.white.opacity(0.52), location: 1.00)
+                                        ],
+                                        startPoint: .top, endPoint: .bottom),
+                                    lineWidth: 1)
+                        }
+                        .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                        .padding(.horizontal, 5.5)
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -1864,9 +1876,12 @@ var body: some View {
     }
 }
 
-/// 一格场景纸。四格并排就是这一页的「柜子」：颜色认场景，日期认最近一次。
-/// 哑光纸的要点是「没有高光」—— 只有一层从上到下的薄渐变加一条压底的暗边。
-/// 玻璃那套（描边、内高光、扫光）会让「证据」两个字看着轻飘。
+/// 一格场景玻璃。四格并排就是这一页的「柜子」：颜色认场景，日期认最近一次。
+/// 材质照 web 那份 .glass 配方：白 12% + 顶 54% 亮线 + 1 点内圈 + 下沿反光 + 两级影。
+/// 早先这里走的是哑光纸（一层薄渐变加压底暗边，不要高光），因为玻璃那套
+/// 会让字看着轻飘；现在四格自己透照片，轻飘的问题由底部那层墨接住了。
+/// 唯一没照搬的是 backdrop 的边沿折射 —— iOS 没有，且这四格的玻璃背后是纯纸色，
+/// 纯色位移出来还是纯色，做不做都一样。
 /// 四个场景各有一张照片：工资条、信封小票、门锁、工牌。
 /// 放照片不是装饰 —— 八十点宽的格子里，一张图比两个字更快认出来。
 private extension SceneKind {
@@ -1909,12 +1924,17 @@ private struct ScenePaperTile: View {
         ZStack(alignment: .bottomLeading) {
             // 底下是一张真照片：工资条、信封、门锁、工牌。
             // 一张图比两个字快 —— 八十点宽，眼睛先认形状，再认字。
+            // 照片本身先糊一层再进玻璃：web 那份 .glass 的 backdrop blur 就是这样
+            // 糊它背后的东西。3px 在 220 宽的方块上几乎看不出，扣到 81 点宽的格子里
+            // 就糊成一团认不出工资条，所以只给 1.5。饱和抬一点，糊完不发灰。
             Image(kind.photoName)
                 .resizable()
                 .scaledToFill()
                 .scaleEffect(1.12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
+                .blur(radius: isDark ? 0 : 1.5)
+                .saturation(1.2)
                 // 深色下这张照片几乎抽掉。
                 // 白天它是「隔着玻璃看东西」的那张纸；夜里压着它的那层墨一撤，
                 // 照片自己就会亮起来，四格从「柜子」变成四张缩小图，字反倒不好读。
@@ -1923,31 +1943,19 @@ private struct ScenePaperTile: View {
             // 色罩把照片归到这一类的那口颜色里：不是给照片上色，是把照片压进这个色调。
             LinearGradient(colors: [tone.0.opacity(0.16), tone.1.opacity(0.30)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            // 毛玻璃盖上去：糊掉细节，留下光影。这才是「隔着玻璃看东西」。
-            Rectangle().fill(.ultraThinMaterial).opacity(0.30)
-            // 左上那点白是「光照到玻璃」，不是给格子打底 —— 超过 0.15 就成了一张白纸。
-            RadialGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0)],
-                           center: UnitPoint(x: 0.14, y: 0.02), startRadius: 1, endRadius: 104)
-            RadialGradient(colors: [tone.0.opacity(0.42), tone.0.opacity(0)],
-                           center: UnitPoint(x: 0.90, y: 0.98), startRadius: 1, endRadius: 106)
-            // 斜着扫过的一道反光：白天是玻璃的签名，没有它前面几层只是一块染了色的毛玻璃。
-            // 夜里照片已经抽掉了，这道斜光就成了一道没来由的白痕 ——
-            // 它不反光，只是把整块色面斜着切两半，所以深色下整条关掉。
+            // 玻璃本体就是这一层白：12% 是 web 那边的数值，深色降到 8%
+            // （纸上白 12% 是提亮，近黑底上同样的白会糊成一片灰）。
+            Color.white.opacity(isDark ? 0.08 : 0.12)
+            // 底部这层墨 web 配方里没有，是给它留的：白字压在亮照片上，
+            // 少了它就是上次「导入/证据快看不见」那个毛病。
+            // 数值照 .glass 那条 inset 下沿反光的比例收，只压到 48% 处就收干净。
             LinearGradient(
                 stops: [
-                    .init(color: Color.clear, location: 0.30),
-                    .init(color: Color.white.opacity(isDark ? 0 : 0.11), location: 0.45),
-                    .init(color: Color.white.opacity(isDark ? 0 : 0.02), location: 0.56),
-                    .init(color: Color.clear, location: 0.68)
+                    .init(color: Color.black.opacity(isDark ? 0.34 : 0.26), location: 0.00),
+                    .init(color: Color.black.opacity(isDark ? 0.00 : 0.05), location: 0.48),
+                    .init(color: Color.clear, location: 0.72)
                 ],
-                startPoint: .topLeading, endPoint: .bottomTrailing)
-            LinearGradient(colors: [Color.white.opacity(0.05), .clear],
-                           startPoint: .top, endPoint: .center)
-            LinearGradient(colors: [.clear, Color.black.opacity(0.30)], startPoint: .center, endPoint: .bottom)
-            // 最后压一层薄墨：四格要沉在页面里，不能浮在页面上。
-            // 深色下必须撤掉：页面本身就是 #0D1013，再压 14% 黑，
-            // 四格比页面还暗，四个颜色全糊成一片灰，「颜色认场景」就没了。
-            Color.black.opacity(isDark ? 0 : 0.14)
+                startPoint: .bottom, endPoint: .top)
 
             VStack(alignment: .leading, spacing: 0) {
                 Capsule()
@@ -1983,25 +1991,30 @@ private struct ScenePaperTile: View {
         // 一排四个：每格只有 80 点宽，高定在 100 —— 再高就从「柜子」变成「卡片墙」。
         .frame(height: 100)
         .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        // 边缘这圈渐变白是玻璃的「厚度」：左上最亮，右下收暗，才不像一张贴纸。
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        // 边缘这一条是 .glass 里的三层描边合成了道渐变：
+        // 上沿 54% 是光正面打在玻璃厚度上，落到两侧收到 18%，下沿回到 15% 当反光。
+        // 1 点宽 —— 玻璃的边只有一条线，加粗就成了塑料壳。
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.26), location: 0.00),
-                            .init(color: Color.white.opacity(0.06), location: 0.45),
-                            .init(color: Color.white.opacity(0.14), location: 1.00)
+                            .init(color: Color.white.opacity(isDark ? 0.42 : 0.54), location: 0.00),
+                            .init(color: Color.white.opacity(isDark ? 0.14 : 0.18), location: 0.50),
+                            .init(color: Color.white.opacity(isDark ? 0.12 : 0.15), location: 1.00)
                         ],
-                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                        startPoint: .top, endPoint: .bottom),
                     lineWidth: 1)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(active ? Color.yjInk.opacity(0.55) : Color.clear, lineWidth: 1.6)
         )
-        .shadow(color: Color.yjInkDeep.opacity(0.10), radius: 12, x: 0, y: 5)
+        // 两级影：近的一层 3 点只交代「贴在纸上」，远的一层 14 点做很淡的悬空。
+        // web 那边是 0 2px 6px 6% + 0 16px 40px -12px 16%，SwiftUI 没有负扩散，靠 y 偏置换。
+        .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
+        .shadow(color: Color.black.opacity(0.16), radius: 14, x: 0, y: 7)
     }
 }
 
