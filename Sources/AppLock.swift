@@ -573,14 +573,14 @@ struct PasscodeSetupView: View {
             .padding(.horizontal, 30)
             .padding(.top, 10)
 
-            // 这一页内容撑不满一屏，空白躲不掉，但能决定它落在哪。
-            // 一个 Spacer 时空白全挤在一侧：要么格子贴着说明、键盘孤零零吊在底下，
-            // 要么反过来。上下各放一个，让剩余空间两半分，看着才不割裂。
+            // 这一页撑不满一屏，空白躲不掉，但能决定它落在哪。
+            // 上下各分一半试过：两截空白都不小，格子悬在中间，视线断成三段。
+            // 现在空白全留在标题下面，格子贴着键盘——从上到下是一条线落到底。
             Spacer(minLength: 24)
 
             boxes
 
-            Spacer(minLength: 24)
+            Spacer().frame(height: 34)
 
             VStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { row in
