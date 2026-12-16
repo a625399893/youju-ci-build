@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "updated": "2026-12-04",
+  "updated": "2026-12-16",
   "global": {
     "principles": [
       "只允许从转写原文中逐字摘取，禁止改写、总结、润色、补写。",
@@ -80,6 +80,7 @@
         {
           "key": "admitAmount",
           "label": "对方承认欠款金额",
+          "ask": "你刚说的欠我的是几个月、一共多少？我记一下。",
           "speaker": "other",
           "required": true,
           "definition": "对方以第一人称承认对本人存在欠薪或欠款，并说出具体金额。只有承认、没有金额的，不算本项。",
@@ -97,6 +98,7 @@
         {
           "key": "admitPeriod",
           "label": "对方承认拖欠期间",
+          "ask": "是从几月到几月没发的？",
           "speaker": "other",
           "required": false,
           "definition": "对方承认拖欠的起止月份或具体时长（几个月）。只说「最近」这类模糊时间不算。",
@@ -112,6 +114,7 @@
         {
           "key": "promisePay",
           "label": "对方承诺付款时间",
+          "ask": "那你什么时候能打过来？给个准日子。",
           "speaker": "other",
           "required": false,
           "definition": "对方给出明确可执行的时间点：具体日期、月底、下周几。必须是可核对的时点，模糊表述不计入。",
@@ -157,6 +160,7 @@
         {
           "key": "refuseOvertime",
           "label": "对方承认加班但未计加班费",
+          "ask": "加班那几个小时，工资里是不是没算？",
           "speaker": "other",
           "definition": "对方承认本人在正常工作时间之外上过班、来过店里，同时没有支付也没有算过加班费。承认来过但不认是加班的，不算本项。",
           "positive": [
@@ -171,6 +175,7 @@
         {
           "key": "admitNoContract",
           "label": "对方承认未签劳动合同",
+          "ask": "咱们一直没签合同，这个事你怎么说？",
           "speaker": "other",
           "definition": "对方承认与本人之间没有书面劳动合同，或签了但一直没把本人那份交给本人。这两件事在仲裁里都要用到。",
           "positive": [
@@ -228,6 +233,7 @@
         {
           "key": "admitPayment",
           "label": "对方承认收款及金额",
+          "ask": "我那个两千八，你那边是收到了吧？",
           "speaker": "other",
           "required": true,
           "definition": "对方承认收到本人支付的款项，并确认金额。仅确认订单存在但未提金额的，不算本项。",
@@ -258,6 +264,7 @@
         {
           "key": "refuseReason",
           "label": "对方拒绝退款的真实理由",
+          "ask": "到底为什么不给退，你直说。",
           "speaker": "other",
           "required": false,
           "definition": "对方明确表示不予退款，并说明理由。理由本身是重要事实，即使理由不成立也要原话记录。",
@@ -273,6 +280,7 @@
         {
           "key": "promiseRefund",
           "label": "对方承诺退款时间",
+          "ask": "那什么时候退？给个日子。",
           "speaker": "other",
           "required": false,
           "definition": "对方给出明确可执行的退款时间点。模糊表述计入 weakPromise。",
@@ -302,6 +310,7 @@
         {
           "key": "admitNoInvoice",
           "label": "对方承认不提供发票",
+          "ask": "发票能开吗？我这边要用。",
           "speaker": "other",
           "definition": "对方承认这笔消费不给开发票，或明确说开不出来。退款纠纷里这是最硬的一句之一。",
           "positive": [
@@ -359,6 +368,7 @@
         {
           "key": "admitDeposit",
           "label": "对方承认收到押金及金额",
+          "ask": "押金三千，你那边是收到了吧？",
           "speaker": "other",
           "required": true,
           "definition": "对方承认收取过押金并确认金额。",
@@ -373,6 +383,7 @@
         {
           "key": "admitNoDamage",
           "label": "对方承认房屋无损坏",
+          "ask": "房子我住的时候没弄坏什么吧？",
           "speaker": "other",
           "required": false,
           "definition": "对方承认房屋、家电、设施在交接时没有损坏或缺失，或虽提及瑕疵但未主张扣款。",
@@ -388,6 +399,7 @@
         {
           "key": "deduct",
           "label": "对方提出的扣款项目",
+          "ask": "你说要扣，扣的是哪几项、各多少？",
           "speaker": "other",
           "required": false,
           "definition": "对方明确提出要从押金里扣除的项目与金额。只说「要扣一点」但说不出项目的，不算本项。",
@@ -402,6 +414,7 @@
         {
           "key": "noVoucher",
           "label": "对方无法提供费用凭证",
+          "ask": "这些扣的钱有单子吗？给我看看。",
           "speaker": "other",
           "required": false,
           "definition": "本人要求出示维修单、发票、费用明细后，对方承认没有或拿不出。",
@@ -416,6 +429,7 @@
         {
           "key": "promiseRefund",
           "label": "对方承诺退还时间",
+          "ask": "什么时候退？给个日子。",
           "speaker": "other",
           "required": false,
           "definition": "对方给出明确可执行的押金退还时间点。",
@@ -493,6 +507,7 @@
         {
           "key": "admitEmploy",
           "label": "对方承认劳动关系与在职期间",
+          "ask": "我从几月到几月在这干，这个没错吧？",
           "speaker": "other",
           "required": true,
           "definition": "对方承认本人曾在其处工作，并确认大致在职期间。",
@@ -507,6 +522,7 @@
         {
           "key": "admitSalary",
           "label": "对方承认月薪数额",
+          "ask": "我一个月多少钱来着？",
           "speaker": "other",
           "required": true,
           "definition": "对方承认本人的月薪具体数额。",
@@ -521,6 +537,7 @@
         {
           "key": "admitTerminate",
           "label": "对方承认是公司要求其离开",
+          "ask": "这个月让我走，是谁定的？",
           "speaker": "other",
           "required": true,
           "definition": "对方承认解除劳动关系由公司提出，或承认要求本人离职、劝退。这是区分「协商解除」与「自愿离职」的关键事实。",
@@ -578,6 +595,7 @@
         {
           "key": "admitUnpaidWage",
           "label": "对方承认还有工资没结",
+          "ask": "上个月工资还没结，是吧？",
           "speaker": "other",
           "definition": "对方承认这个月或上个月的工资尚未结清。这是离职场景里最容易拿到、也最容易被忽略的一条。",
           "positive": [

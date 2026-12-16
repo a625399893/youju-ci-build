@@ -20,8 +20,11 @@ enum SheetBlock: Identifiable {
     /// 强制换页。第 1 页只印事实，第 2 页起印逐字稿 —— 两层证据本来就该分开，
     /// 靠内容长短偶然溢出不算分开：内容短的那次就只剩一页，逐字稿整页丢了。
     case pageBreak
-    case transcriptNote
-    case segment(index: Int, time: String, speaker: String, text: String, isSelf: Bool)
+    /// 带更正数：一句都没改时才敢写「未删句、未改字」。
+    case transcriptNote(count: Int)
+    /// fix / fixAt：读过录音之后更正的那一版，和更正的日期。
+    /// 两个都有值时，原文印灰划掉、更正另起一行 —— 只印更正就成了「改过」，不是「核对过」。
+    case segment(index: Int, time: String, speaker: String, text: String, isSelf: Bool, fix: String?, fixAt: String?)
 
     var id: String {
         switch self {
@@ -35,7 +38,7 @@ enum SheetBlock: Identifiable {
         case .disclaimer:          return "disclaimer"
         case .pageBreak:           return "page-break"
         case .transcriptNote:      return "transcript-note"
-        case .segment(let i, _, _, _, _): return "segment-\(i)"
+        case .segment(let i, _, _, _, _, _, _): return "segment-\(i)"
         }
     }
 }
@@ -111,14 +114,26 @@ enum SheetPageBuilder {
         if !doc.segments.isEmpty {
             out.append(.pageBreak)
             out.append(.section("03  对话逐字稿"))
-            out.append(.transcriptNote)
+            out.append(.transcriptNote(count: doc.correctionCount))
             for (index, seg) in doc.segments.enumerated() {
+                // 一句一句去问「有没有改过」，比把整张表传下去清楚。
+                let fix = doc.correction(for: seg)
                 out.append(.segment(index: index, time: seg.timecode,
-                                    speaker: seg.speaker, text: seg.text, isSelf: seg.isSelf))
+                                    speaker: seg.speaker, text: seg.text, isSelf: seg.isSelf,
+                                    fix: fix?.text,
+                                    fixAt: fix.map { fixDateText($0.at) }))
             }
         }
 
         return out
+    }
+
+    /// 更正日期印在材料上，写清到分钟：同一天里可能核对过两次。
+    static func fixDateText(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M 月 d 日 HH:mm"
+        return f.string(from: date)
     }
 
     static func dateText(_ date: Date) -> String {
@@ -159,21 +174,26 @@ struct SheetBlockView: View {
                 .overlay(Rectangle().fill(Color.yjLine).frame(height: 1), alignment: .top)
         case .pageBreak:
             EmptyView()
-        case .transcriptNote:
-            Text("以下为录音逐段转写，按原始顺序排列，未删句、未改字。说话人 1 号为本人。")
+        case .transcriptNote(let count):
+            // 有更正就必须改口：一边印着「未改字」，一边下面就有更正，是自相矛盾。
+            Text(count == 0
+                 ? "以下为录音逐段转写，按原始顺序排列，未删句、未改字。说话人 1 号为本人。"
+                 : "以下为录音逐段转写，按原始顺序排列，原文完整保留。本稿 \(count) 处经本人核对录音后更正，原文以灰色留在原位。")
                 .font(.system(size: 11))
                 .foregroundColor(.yjMuted)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
-        case .segment(_, let time, let speaker, let text, let isSelf):
-            segmentView(time: time, speaker: speaker, text: text, isSelf: isSelf)
+        case .segment(_, let time, let speaker, let text, let isSelf, let fix, let fixAt):
+            segmentView(time: time, speaker: speaker, text: text, isSelf: isSelf, fix: fix, fixAt: fixAt)
         }
     }
 
     /// 逐字稿的一段。不做任何"整理"：换行、口头语、半截话都保留，
     /// 这一段是拿去给仲裁看的，动了字就失去被核对的价值。
-    private func segmentView(time: String, speaker: String, text: String, isSelf: Bool) -> some View {
+    /// 更正那一版另起一行 —— 原句还在，读的人能自己判断改了哪儿。
+    private func segmentView(time: String, speaker: String, text: String, isSelf: Bool,
+                             fix: String? = nil, fixAt: String? = nil) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text(time)
                 .font(.system(size: 10.5, design: .monospaced))
@@ -185,11 +205,42 @@ struct SheetBlockView: View {
                 .foregroundColor(isSelf ? .yjInk : .yjSeal)
                 .frame(width: 30, alignment: .leading)
 
-            Text(text)
-                .font(.custom("Songti SC", size: 13.5))
-                .foregroundColor(.yjInk)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                if let fix, !fix.isEmpty {
+                    Text(text)
+                        .font(.custom("Songti SC", size: 13.5))
+                        .foregroundColor(.yjMuted)
+                        .strikethrough(true, color: Color.yjMuted.opacity(0.45))
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("更正为")
+                            .font(.system(size: 9)).tracking(0.7)
+                            .foregroundColor(.yjSeal)
+                        Text(fix)
+                            .font(.custom("Songti SC", size: 13.5))
+                            .foregroundColor(.yjInk)
+                            .lineSpacing(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let fixAt {
+                            Text("\(fixAt) 核对录音后更正")
+                                .font(.system(size: 9.5))
+                                .foregroundColor(.yjMuted.opacity(0.9))
+                        }
+                    }
+                    .padding(.leading, 9)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Color.yjSeal).frame(width: 2).padding(.vertical, 1)
+                    }
+                } else {
+                    Text(text)
+                        .font(.custom("Songti SC", size: 13.5))
+                        .foregroundColor(.yjInk)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
             Spacer(minLength: 0)
         }

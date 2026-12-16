@@ -51,7 +51,9 @@ def generate(scenes, order=("salary", "refund", "rent", "resign")):
             positive = ", ".join(f'"{esc(item)}"' for item in (rule.get("positive") or []))
             negative = ", ".join(f'"{esc(item)}"' for item in (rule.get("negative") or []))
             tail = ")," if index < len(rules) - 1 else ")"
-            lines.append(f"                        positive: [{positive}], negative: [{negative}]{tail}")
+            ask = rule.get("ask")
+            ask_part = f', ask: "{esc(ask)}"' if ask else ""
+            lines.append(f"                        positive: [{positive}], negative: [{negative}]{ask_part}{tail}")
 
         lines.append("            ]")
         lines.append("        ),")

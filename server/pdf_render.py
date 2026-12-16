@@ -128,6 +128,10 @@ S_CLAIM = _para("claim", SERIF_NAME, 10.5, INK, leading=16)
 S_SMALL = _para("small", SANS_NAME, 7.5, MUTED, leading=11)
 S_MONO = _para("mono", SANS_NAME, 8, Color(0.22, 0.22, 0.22), leading=13)
 S_SEG = _para("seg", SANS_NAME, 9.5, Color(0.18, 0.18, 0.18), leading=14)
+# 改过的句子：原文印灰划掉，更正另起一块。两版都在，读的人自己判断改了哪儿。
+S_SEG_OLD = _para("segold", SANS_NAME, 9.5, MUTED, leading=14)
+S_FIX_TAG = _para("fixtag", SANS_NAME, 7.5, SEAL, leading=10)
+S_FIX_DATE = _para("fixdate", SANS_NAME, 7.5, MUTED, leading=10)
 S_DEMO = _para("demo", SANS_NAME, 9, SEAL, align=1)
 
 
@@ -414,13 +418,51 @@ def _boxed(paragraph, width, bg, padding=12):
     return t
 
 
-def _seg_row(time, speaker, text, width, time_col=36):
+def _fix_block(fix, fix_at, width):
+    """更正那一块：左边一道朱线（用首列背景色填出来），右边「更正为 + 正文 + 日期」。"""
+    inner = [Paragraph("更正为", S_FIX_TAG), Paragraph(escape(fix), S_SEG)]
+    if fix_at:
+        inner.append(Spacer(1, 1))
+        inner.append(Paragraph("%s 核对录音后更正" % escape(fix_at), S_FIX_DATE))
+
+    block = Table([["", inner]], colWidths=[2.2, max(24, width - 2.2)])
+    block.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("BACKGROUND", (0, 0), (0, 0), SEAL),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]
+        )
+    )
+    return block
+
+
+def _seg_body(text, fix, fix_at, width):
+    """一句正文。没改过就是一段；改过就是「原文（灰、划掉）+ 更正块」。
+
+    这里绝不直接拿更正替换原文 —— 换掉之后材料上就看不出哪里被动过，
+    那不是核对，是修饰。
+    """
+    if not fix:
+        return Paragraph(escape(text), S_SEG)
+    return [
+        Paragraph('<strike><font color="#8A7A66">%s</font></strike>' % escape(text), S_SEG_OLD),
+        Spacer(1, 5),
+        _fix_block(fix, fix_at, width),
+    ]
+
+
+def _seg_row(time, speaker, text, width, time_col=36, fix=None, fix_at=None):
     t = Table(
         [
             [
                 Paragraph(escape(time), _para("tv", SANS_NAME, 7.5, GOLD)),
                 Paragraph(escape(speaker), _para("sp", SANS_NAME, 7.5, MUTED)),
-                Paragraph(escape(text), S_SEG),
+                _seg_body(text, fix, fix_at, width - time_col - 44),
             ]
         ],
         # 说话人列 30pt 塞不下「说话人 3」（三人通话时用这个写法），会折成两行；
@@ -469,6 +511,18 @@ def _date_text(value) -> str:
     if dt.year > datetime.now().year + 1:
         return "未记录"
     return f"{dt.year} 年 {dt.month} 月 {dt.day} 日 {dt.hour:02d}:{dt.minute:02d}"
+
+
+def _fix_date(value) -> str:
+    """「12 月 16 日 14:52」。认不出来就写「日期未记录」，绝不编一个日期。"""
+    text = _date_text(value)
+    if text == "未记录":
+        return "日期未记录"
+    # _date_text 给的是「2026 年 12 月 4 日 10:19」，这里只要月日和时分
+    try:
+        return text.split("年 ", 1)[1]
+    except IndexError:
+        return text
 
 
 def _display_name(name: str) -> str:
@@ -699,7 +753,14 @@ def render(doc: dict) -> bytes:
     story.append(Spacer(1, 2))
     story.append(HeavyText("完整对话稿", 18))
     story.append(Spacer(1, 2))
-    story.append(Paragraph("逐字转写，未改写、未润色、未删减。", S_SMALL))
+    # 有更正就必须改口：一边印着「未改写」，一边下面就有更正，是自相矛盾。
+    fix_count = len(doc.get("corrections") or [])
+    if fix_count == 0:
+        story.append(Paragraph("逐字转写，未改写、未润色、未删减。", S_SMALL))
+    else:
+        story.append(Paragraph(
+            "逐字转写，原文完整保留。本稿 %d 处经本人核对录音后更正，原文以灰色留在原位。" % fix_count,
+            S_SMALL))
     story.append(Spacer(1, 6))
     story.append(_rule(frame_w, INK, 1.2, before=4, after=12))
 
@@ -714,6 +775,15 @@ def render(doc: dict) -> bytes:
     # 时间码过了 1 小时会从「00:00」变成「1:00:00」，36pt 的列装不下，
     # 数字会顶到说话人那一列上。按这一页里最长的那条时码决定列宽，短通话不受影响。
     segs = doc.get("segments") or []
+
+    # 更正按时间码对：逐字稿不会重排，起点比分句下标稳。
+    corrections = {}
+    for item in (doc.get("corrections") or []):
+        try:
+            corrections[round(float(item.get("start") or 0), 2)] = item
+        except (TypeError, ValueError):
+            continue
+
     time_codes = [_mmss(x.get("start") or 0) for x in segs]
     time_col = 52 if time_codes and max(len(t) for t in time_codes) > 5 else 36
 
@@ -725,6 +795,7 @@ def render(doc: dict) -> bytes:
             tag = "说话人 %s" % (str(seg.get("speaker") or "2"))
         else:
             tag = "对方"
+        fix = corrections.get(round(float(seg.get("start") or 0), 2))
         story.append(
             _seg_row(
                 _mmss(seg.get("start") or 0),
@@ -732,6 +803,8 @@ def render(doc: dict) -> bytes:
                 seg.get("text") or "",
                 frame_w,
                 time_col,
+                fix=(fix.get("text") if fix else None),
+                fix_at=(_fix_date(fix.get("at")) if fix else None),
             )
         )
 

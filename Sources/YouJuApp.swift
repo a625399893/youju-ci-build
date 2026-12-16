@@ -186,6 +186,10 @@ final class AppState: ObservableObject {
     /// 正常打开永远是 false，用户碰不到。
     @Published var openPrivacy = false
 
+    /// 首页那张「要加一道锁吗」点「设 6 位数字」时置真：
+    /// 设置页打开后直接把设码页推上去，不让人自己再去组里找一遍。
+    @Published var openLockSetup = false
+
     /// 引导从第几页开始。只有截图分支会设成 1 或 2，正常打开恒为 0。
     @Published var introStartPage = 0
 
@@ -528,6 +532,33 @@ final class AppState: ObservableObject {
         d.speakerConfirmed = true
         doc = d
         Task { await reextractKeepingSelection(d) }
+    }
+
+    /// 写过一句更正：记下改成了什么、什么时候改的。原文不动。
+    func setCorrection(_ seg: Segment, text: String) {
+        guard var d = doc else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var list = d.corrections ?? []
+        list.removeAll { abs($0.start - seg.start) < 0.05 }
+        // 改回原句等于没改，不必在材料上留一行「更正为（和原文一样）」。
+        if !trimmed.isEmpty, trimmed != seg.text {
+            list.append(Correction(start: seg.start, text: trimmed, at: Date()))
+            list.sort { $0.start < $1.start }
+        }
+        d.corrections = list.isEmpty ? nil : list
+        doc = d
+        // 更正要跨重启：不动磁盘的话，用户改完退出，材料上又变回错的。
+        try? EvidenceStore.shared.save(d)
+    }
+
+    /// 撤回：PDF 上那行也一起消失。留痕是给对方的交代，不是给自己上锁。
+    func removeCorrection(_ seg: Segment) {
+        guard var d = doc, let list = d.corrections else { return }
+        let kept = list.filter { abs($0.start - seg.start) >= 0.05 }
+        d.corrections = kept.isEmpty ? nil : kept
+        doc = d
+        try? EvidenceStore.shared.save(d)
+        notice = "这句回到原文了。"
     }
 
     /// 服务端分出了几簇声音。一簇等于没分，不足两簇就不值得让用户点。
@@ -1508,7 +1539,17 @@ final class AppState: ObservableObject {
     var missingRules: [RuleDef] {
         guard let d = doc else { return [] }
         let hit = Set(d.facts.map(\.key))
-        return RulesStore.shared.rules(d.scene).filter { !hit.contains($0.key) }
+        let missed = RulesStore.shared.rules(d.scene).filter { !hit.contains($0.key) }
+        // 能补的排前面。补录的窗口只有挂电话后那几分钟，
+        // 把「问不出来」的项混在中间，人滑到底就放弃了。
+        // 同级保持规则表原来的顺序（sorted 本身不稳定，这里带上原下标比）。
+        return missed.enumerated()
+            .sorted { a, b in
+                let ka = a.element.ask == nil ? 1 : 0
+                let kb = b.element.ask == nil ? 1 : 0
+                return ka == kb ? a.offset < b.offset : ka < kb
+            }
+            .map(\.element)
     }
 
     // MARK: 工具

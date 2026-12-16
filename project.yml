@@ -13,6 +13,8 @@ targets:
     # 但 SDK 框架在 XcodeGen 里显式声明一次，免得换构建机就断。
     dependencies:
       - sdk: Speech.framework
+      # 应用锁用面容。不加这条链接，import LocalAuthentication 就过不去。
+      - sdk: LocalAuthentication.framework
     sources:
       - path: Sources
         # 源码备份（*.swift.bak*）不参与编译、也不许进包：ipa 里塞一份源码纯属送源码。
@@ -71,6 +73,8 @@ targets:
         # 不开这个，App 自己的 Documents 不会出现在「文件」App 里，
         # 备份写完用户也没有入口去找。只影响 App 自己的目录，不碰别处。
         UIFileSharingEnabled: true
+        # 没有这一条，调一次面容校验系统就直接终止进程（不是弹错误，是崩）。
+        NSFaceIDUsageDescription: 用于打开「有据」自己的应用锁；不开启应用锁就不会用到
         CFBundleDocumentTypes:
           - CFBundleTypeName: 音频文件
             CFBundleTypeRole: Viewer

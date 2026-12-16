@@ -300,16 +300,47 @@ final class PDFFlow {
         y += total
     }
 
-    func segment(time: String, speaker: String, text: String) {
+    /// 逐字稿的一段。fix 有值时：原文印灰划掉、更正另起一行带一道朱线。
+    ///
+    /// 不做「直接替换」—— 把错的字换掉，材料上就看不出哪里被动过，
+    /// 那就不是核对，是修饰。两版都印，读的人自己判断。
+    func segment(time: String, speaker: String, text: String,
+                 fix: String? = nil, fixAt: String? = nil) {
         let textWidth = contentWidth - 66
-        let body = style(text, font: .systemFont(ofSize: 9.5), color: UIColor(white: 0.18, alpha: 1), lineSpacing: 3)
-        let bodyHeight = ceil(body.boundingRect(
-            with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        ).height) + 1
+        let bodyFont = UIFont.systemFont(ofSize: 9.5)
+        let fixed = (fix?.isEmpty == false)
 
-        let rowHeight = max(16, bodyHeight + 6)
+        var originalAttrs: [NSAttributedString.Key: Any] = [
+            .font: bodyFont,
+            .foregroundColor: fixed ? YJPalette.muted : UIColor(white: 0.18, alpha: 1),
+            .paragraphStyle: para(3)
+        ]
+        if fixed {
+            originalAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            originalAttrs[.strikethroughColor] = YJPalette.muted.withAlphaComponent(0.55)
+        }
+        let original = NSAttributedString(string: text, attributes: originalAttrs)
+        let originalHeight = textHeight(original, textWidth)
+
+        let innerWidth = textWidth - 10
+        var fixBody: NSAttributedString?
+        var fixDate: NSAttributedString?
+        var fixHeight: CGFloat = 0
+
+        if fixed, let fix {
+            let body = style(fix, font: bodyFont, color: UIColor(white: 0.10, alpha: 1), lineSpacing: 3)
+            fixBody = body
+            // 「更正为」那三个小字占一行，正文跟在下面
+            fixHeight = 11 + textHeight(body, innerWidth)
+            if let fixAt, !fixAt.isEmpty {
+                let date = style("\(fixAt) 核对录音后更正",
+                                 font: UIFont.systemFont(ofSize: 7.5), color: YJPalette.muted, lineSpacing: 0)
+                fixDate = date
+                fixHeight += 4 + textHeight(date, innerWidth)
+            }
+        }
+
+        let rowHeight = max(16, originalHeight + (fixed ? fixHeight + 8 : 0) + 6)
         ensure(rowHeight)
 
         style(time, font: YJFont.mono(7.5), color: YJPalette.gold, lineSpacing: 0)
@@ -318,10 +349,45 @@ final class PDFFlow {
         style(speaker, font: UIFont.systemFont(ofSize: 7.5), color: YJPalette.muted, lineSpacing: 0)
             .draw(at: CGPoint(x: margin + 36, y: y + 2))
 
-        body.draw(with: CGRect(x: margin + 66, y: y, width: textWidth, height: bodyHeight),
-                  options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        original.draw(with: CGRect(x: margin + 66, y: y, width: textWidth, height: originalHeight),
+                      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+
+        if fixed, let fixBody {
+            var cy = y + originalHeight + 8
+            let lineX = margin + 66
+
+            YJPalette.seal.setFill()
+            UIBezierPath(roundedRect: CGRect(x: lineX, y: cy, width: 2, height: fixHeight - 2),
+                         cornerRadius: 1).fill()
+
+            let label = style("更正为", font: UIFont.systemFont(ofSize: 7.5), color: YJPalette.seal, lineSpacing: 0)
+            label.draw(at: CGPoint(x: lineX + 7, y: cy))
+            cy += 11
+
+            let bodyHeight = textHeight(fixBody, innerWidth)
+            fixBody.draw(with: CGRect(x: lineX + 7, y: cy, width: innerWidth, height: bodyHeight),
+                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            cy += bodyHeight
+
+            if let fixDate {
+                fixDate.draw(at: CGPoint(x: lineX + 7, y: cy + 4))
+            }
+        }
 
         y += rowHeight
+    }
+
+    private func para(_ spacing: CGFloat) -> NSParagraphStyle {
+        let ps = NSMutableParagraphStyle()
+        ps.lineSpacing = spacing
+        ps.lineBreakMode = .byWordWrapping
+        return ps
+    }
+
+    private func textHeight(_ attr: NSAttributedString, _ width: CGFloat) -> CGFloat {
+        ceil(attr.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                               options: [.usesLineFragmentOrigin, .usesFontLeading],
+                               context: nil).height) + 1
     }
 
     // MARK: 样式
@@ -444,7 +510,11 @@ enum PDFWriter {
             flow.beginPage()
             flow.text(flow.style(doc.code, font: UIFont.systemFont(ofSize: 8), color: YJPalette.muted, lineSpacing: 0))
             flow.text(flow.style("完整对话稿", font: YJFont.serif(18, bold: true), color: YJPalette.ink, lineSpacing: 0), spacing: 2)
-            flow.text(flow.style("逐字转写，未改写、未润色、未删减。", font: UIFont.systemFont(ofSize: 8), color: YJPalette.muted, lineSpacing: 0), spacing: 2)
+            // 有更正就必须改口：一边印着「未改写」，一边下面就有更正，是自相矛盾。
+            let note = doc.correctionCount == 0
+                ? "逐字转写，未改写、未润色、未删减。"
+                : "逐字转写，原文完整保留。本稿 \(doc.correctionCount) 处经本人核对录音后更正，原文以灰色留在原位。"
+            flow.text(flow.style(note, font: UIFont.systemFont(ofSize: 8), color: YJPalette.muted, lineSpacing: 0), spacing: 2)
             flow.rule(YJPalette.ink, height: 1.2, spacing: 12)
 
             // 三个人以上的通话，逐字稿不能一律标「对方」——那等于把两个不同的人
@@ -457,7 +527,10 @@ enum PDFWriter {
 
             for seg in doc.segments {
                 let tag = seg.isSelf ? "本人" : (groups > 2 ? "说话人 \(seg.speaker)" : "对方")
-                flow.segment(time: seg.timecode, speaker: tag, text: seg.text)
+                let fix = doc.correction(for: seg)
+                flow.segment(time: seg.timecode, speaker: tag, text: seg.text,
+                             fix: fix?.text,
+                             fixAt: fix.map { SheetPageBuilder.fixDateText($0.at) })
             }
 
             flow.finish()

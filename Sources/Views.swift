@@ -165,6 +165,14 @@ struct RootView: View {
     @State private var showHomeMenu = false
     @State private var showWhereAlert = false
 
+    // 应用锁。锁不锁由用户定，这里只负责「什么时候该拦」和「怎么提一次」。
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var lock = LockState.shared
+    @State private var didBootLock = false
+    @State private var showLockSuggest = false
+    /// 首页那条细提示。UserDefaults 不会发通知，所以拿一个局部布尔跟着刷。
+    @State private var showLockTip = false
+
     private var title: String {
         switch state.step {
         case .home:       return "有据"
@@ -199,8 +207,25 @@ struct RootView: View {
                         // 开屏/引导盖着的时候首页已经 onAppear 过一次、进场动画早跑完了，
                         // 撤掉时看到的就是「直接就位」。换 id 让首页重建，onAppear 再跑一遍。
                         case .home:
-                            HomeView(state: state, onShowHistory: { showHistory = true })
-                                .id(state.revealTick)
+                            VStack(spacing: 0) {
+                                // 提示条挂在首页最上面，跟着内容滚走 —— 它不是导航，
+                                // 不该像导航那样钉在屏幕上一直盯着人。
+                                if showLockTip {
+                                    LockTipBar(
+                                        onOpen: {
+                                            AppLock.tipDismissed = true
+                                            showLockTip = false
+                                            state.showSettings = true
+                                        },
+                                        onDismiss: {
+                                            AppLock.tipDismissed = true
+                                            withAnimation(YJMotion.tap) { showLockTip = false }
+                                        }
+                                    )
+                                }
+                                HomeView(state: state, onShowHistory: { showHistory = true })
+                                    .id(state.revealTick)
+                            }
                         case .importing:  ImportView(state: state)
                         case .transcript: TranscriptView(state: state)
                         case .facts:      FactsView(state: state)
@@ -325,25 +350,33 @@ struct RootView: View {
         }
         // 首次打开先讲三页：这是什么、它为什么会响、第一步按哪里。
         // 用全屏而不是 sheet：引导要一次讲完，滑掉一半等于没讲。
-        .fullScreenCover(isPresented: $state.showIntro) {
+        // 锁着的时候不呈现：fullScreenCover 在 window 之上，锁屏压不住它。
+        // 条件里带上 isLocked，解锁后这一句自然又把引导立起来，用户漏不掉。
+        .fullScreenCover(isPresented: Binding(
+            get: { state.showIntro && !lock.isLocked },
+            set: { state.showIntro = $0 }
+        )) {
             IntroView(startPage: state.introStartPage, onDone: { state.finishIntro() })
         }
         // 开屏用 overlay 画，不用盖层：盖层和引导同时立会互相顶掉，
         // overlay 只是压在内容上面，关掉就露出首页，也不会挡住后面的盖层队列。
         .overlay {
-            if state.showSplash {
+            if state.showSplash && !lock.isLocked {
                 SplashAdView(hold: state.splashHold,
                              onSkip: { state.finishSplash() },
                              onOpen: { state.showAdSheet = true })
                     .transition(.opacity)
             }
         }
-        .fullScreenCover(isPresented: $state.showAdSheet) {
+        .fullScreenCover(isPresented: Binding(
+            get: { state.showAdSheet && !lock.isLocked },
+            set: { state.showAdSheet = $0 }
+        )) {
             AdDetailView(onClose: { state.finishSplash() })
         }
         // 麦克风说明卡。放在最后叠，保证它压在首页之上、也不会被开屏盖住。
         .overlay {
-            if let gate = state.micGate {
+            if let gate = state.micGate, !lock.isLocked {
                 MicGateCard(
                     gate: gate,
                     onAllow: { state.allowMicAndStart() },
@@ -361,6 +394,93 @@ struct RootView: View {
             Button("知道了", role: .cancel) { state.errorMessage = nil }
         } message: {
             Text(state.errorMessage ?? "")
+        }
+        // 切后台时先盖一层纸：App 切换器的缩略图是在 resignActive 那一刻抓的，
+        // 等进了后台再遮已经晚了 —— 别人双指一划就能看见上面写着什么。
+        .overlay {
+            if lock.shielded && !lock.isLocked {
+                LockShield()
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        // 锁屏压在所有东西上面，包括开屏、广告、引导。
+        .overlay {
+            if lock.isLocked {
+                LockView(lock: lock)
+                    .transition(.opacity)
+            }
+        }
+        // 锁上那一刻，手上开着的面板得收掉：它们本身就是「材料长什么样」。
+        .onChange(of: lock.isLocked) { locked in
+            // 解锁之后别再拿三秒开屏堵着人：他刚敲完六下，想看的是自己的材料。
+            if !locked, state.showSplash { state.finishSplash() }
+            if locked {
+                showHistory = false
+                showHomeMenu = false
+                showWhereAlert = false
+                showLockSuggest = false
+                state.showSettings = false
+                // 锁屏之上不该再冒出任何带内容的弹窗。错误原文等解锁后再说。
+                state.errorMessage = nil
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            lock.phase(phase, recording: state.recorder.isRecording)
+        }
+        .onChange(of: state.showSettings) { _ in
+            // 从设置页回来要重新算：可能刚开了锁，那条提示就该撤掉。
+            refreshLockTip()
+        }
+        .onChange(of: state.step) { step in
+            offerLockIfNeeded(step)
+        }
+        .onAppear {
+            if !didBootLock {
+                didBootLock = true
+                lock.boot()
+                refreshLockTip()
+            }
+        }
+        // 提示卡：第一份材料出来之后才问一次，之后再不打扰。
+        .sheet(isPresented: $showLockSuggest) {
+            LockSuggestionCard(
+                onSetup: {
+                    showLockSuggest = false
+                    // 一张 sheet 还没收起就立另一张，第二张会被吞掉。
+                    // 等它落下去再推，用户看到的是一次连贯的「卡片 → 设置」。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        state.showSettings = true
+                        state.openLockSetup = true
+                    }
+                },
+                onSkip: {
+                    showLockSuggest = false
+                    refreshLockTip()
+                }
+            )
+            .presentationDetents([.height(400)])
+            .presentationDragIndicator(.hidden)
+        }
+    }
+
+    /// 一条细提示只在「提过一次、又没开锁、也没被 × 掉」时出现。
+    private func refreshLockTip() {
+        showLockTip = AppLock.hasPrompted && !AppLock.isEnabled && !AppLock.tipDismissed
+    }
+
+    /// 浮卡只在有第一份真实材料、并且还没开锁的时候提一次。
+    /// 示例数据不算 —— 那是我们自己的样例，不是他的事。
+    private func offerLockIfNeeded(_ step: FlowStep) {
+        guard step == .evidence,
+              state.doc != nil,
+              !state.doc!.isDemo,
+              !AppLock.isEnabled,
+              !AppLock.hasPrompted else { return }
+        AppLock.hasPrompted = true
+        // 等证据页立稳再浮上来，否则卡片和页面进场动画会撞在一起。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            showLockSuggest = true
         }
     }
 
@@ -2974,6 +3094,9 @@ struct TranscriptView: View {
     /// 被折叠的重复识别句：记 id，不记下标，改归属后不会错位
     @State private var expandedRepeats: Set<UUID> = []
 
+    /// 正在更正的那一句。非 nil 就弹编辑面板。
+    @State private var editing: Segment?
+
     private var segs: [Segment] { state.doc?.segments ?? [] }
 
     /// 转写稿一行一句，点时间码就从这一句开始放。
@@ -3085,7 +3208,28 @@ struct TranscriptView: View {
                         .font(.system(size: 10)).foregroundColor(.yjMuted.opacity(0.85))
                 }
             }
-            .padding(.top, 24).padding(.bottom, 8)
+            .padding(.top, 24)
+
+            // 更正这件事得先说一句从哪儿点，否则没人会去长按一行字。
+            // 改过一次之后这句就撤掉：那时候行里的朱线本身已经在告诉人怎么改了。
+            if !segs.isEmpty, (state.doc?.correctionCount ?? 0) == 0 {
+                Text("长按任意一句，对着录音改字。原来的句子会留在材料上。")
+                    .font(.system(size: 10))
+                    .foregroundColor(.yjMuted.opacity(0.8))
+                    .padding(.top, 4)
+            }
+
+            if let count = state.doc?.correctionCount, count > 0 {
+                HStack(spacing: 5) {
+                    Image(systemName: "pencil.line").font(.system(size: 9.5))
+                    Text("本稿 \(count) 处经核对录音后更正，原文以灰色留在原位")
+                }
+                .font(.system(size: 10.5))
+                .foregroundColor(Color.yjSeal.opacity(0.92))
+                .padding(.top, 5)
+            }
+
+            Spacer(minLength: 0).frame(height: 8)
 
             // 同一人连着说几句不再画线：原来每句都画，读者以为每换一行都换了人。
             // 现在线只出现在真正换人的地方，谁说的靠左边那块标签认。
@@ -3165,10 +3309,7 @@ struct TranscriptView: View {
                         }
                         .buttonStyle(.plain)
 
-                        Text(seg.text)
-                            .font(.system(size: 12.5))
-                            .foregroundColor(seg.repeatOf == nil ? Color.yjInk : Color.yjMuted)
-                            .fixedSize(horizontal: false, vertical: true)
+                        segmentText(seg)
 
                         if seg.repeatOf != nil {
                             Button {
@@ -3184,6 +3325,14 @@ struct TranscriptView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 8)
+                    // 长按比额外摆一个「编辑」按钮好：这一页的主线是读，不是改。
+                    .contextMenu {
+                        Button {
+                            editing = seg
+                        } label: {
+                            Label("更正这一句", systemImage: "pencil")
+                        }
+                    }
                 }
             }
 
@@ -3193,6 +3342,205 @@ struct TranscriptView: View {
                 .padding(.top, 22)
                 .padding(.bottom, 8)
         }
+        .sheet(item: $editing) { seg in
+            CorrectionEditor(
+                original: seg.text,
+                timecode: seg.timecode,
+                speaker: seg.isSelf ? "本人" : (state.speakerCount > 2 ? "\(seg.speaker) 号" : "对方"),
+                current: state.doc?.correction(for: seg)?.text
+            ) { text in
+                state.setCorrection(seg, text: text)
+                editing = nil
+            }
+            .presentationDetents([.height(440)])
+            .presentationDragIndicator(.hidden)
+        }
+    }
+
+    /// 一句正文。改过的：原文划掉留灰，更正另起一行带朱线。
+    /// 这两个版本必须同时看见 —— 只留更正，就成了「我改过」，不是「核对过」。
+    @ViewBuilder
+    private func segmentText(_ seg: Segment) -> some View {
+        if let fix = state.doc?.correction(for: seg) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(seg.text)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.yjMuted.opacity(0.82))
+                    .strikethrough(true, color: Color.yjMuted.opacity(0.45))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("更正为")
+                        .font(.system(size: 9)).tracking(0.7)
+                        .foregroundColor(.yjSeal)
+                    Text(fix.text)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(.yjInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        withAnimation(YJMotion.tap) { state.removeCorrection(seg) }
+                    } label: {
+                        Text("\(Self.fixTime(fix.at)) 更正 · 撤回")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.yjMuted.opacity(0.78))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.yjSeal)
+                        .frame(width: 2)
+                        .padding(.vertical, 1)
+                }
+            }
+            .padding(.vertical, 1)
+        } else {
+            Text(seg.text)
+                .font(.system(size: 12.5))
+                .foregroundColor(seg.repeatOf == nil ? Color.yjInk : Color.yjMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private static func fixTime(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M 月 d 日 HH:mm"
+        return f.string(from: date)
+    }
+}
+
+// MARK: - 更正
+
+/// 对照录音改一句。上面只读原句，下面可改 —— 次序是故意的：
+/// 先看见自己动的是什么，再动手。
+struct CorrectionEditor: View {
+    let original: String
+    let timecode: String
+    let speaker: String
+    let onSave: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(original: String, timecode: String, speaker: String, current: String?, onSave: @escaping (String) -> Void) {
+        self.original = original
+        self.timecode = timecode
+        self.speaker = speaker
+        self.onSave = onSave
+        _text = State(initialValue: current ?? original)
+    }
+
+    private var changed: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines) != original
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("更正这一句")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.yjInk)
+                Text("\(timecode) \(speaker)")
+                    .font(.system(size: 11))
+                    .foregroundColor(.yjMuted)
+                Spacer(minLength: 0)
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.yjMuted)
+                        .frame(width: 28, height: 28)
+                }
+            }
+            .padding(.bottom, 4)
+
+            Text("改的是转写，不是录音。原句会留在材料上，一起交出去。")
+                .font(.system(size: 11))
+                .foregroundColor(.yjMuted)
+                .padding(.bottom, 14)
+
+            Text(original)
+                .font(.custom("Songti SC", size: 12.5))
+                .foregroundColor(.yjMuted)
+                .lineSpacing(4)
+                // 原句只读，长句截断不影响改：真正要看的全文在下面那个可编辑框里。
+                .lineLimit(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(Color.yjCard)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.bottom, 10)
+
+            TextEditor(text: $text)
+                .font(.custom("Songti SC", size: 13.5))
+                .foregroundColor(.yjInk)
+                .scrollContentBackground(.hidden)
+                .focused($focused)
+                .padding(8)
+                .frame(height: 96)
+                .background(Color.yjCard)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.yjSeal.opacity(0.45), lineWidth: 1)
+                )
+
+            Text("按你听到的改。保存后这一句会带「\(Self.today()) 核对录音后更正」一起印在材料上。")
+                .font(.system(size: 10))
+                .foregroundColor(.yjMuted)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 9)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 10) {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("取消")
+                        .font(.system(size: 14))
+                        .foregroundColor(.yjInk)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .overlay(RoundedRectangle(cornerRadius: 11)
+                            .stroke(Color.yjInk.opacity(0.14), lineWidth: 1))
+                }
+                .buttonStyle(PlainButtonStyle())
+
+                Button {
+                    // onSave 里会把 editing 置空，sheet 自己就收了，不必再 dismiss 一次
+                    onSave(text)
+                } label: {
+                    Text("保存更正")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.yjPaper)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(Color.yjInk))
+                }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(!changed)
+                .opacity(changed ? 1 : 0.4)
+            }
+            .padding(.top, 14)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
+        .padding(.bottom, 10)
+        .background(Color.yjPaper.ignoresSafeArea())
+    }
+
+    private static func today() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M 月 d 日"
+        return f.string(from: Date())
     }
 }
 
@@ -3351,28 +3699,92 @@ struct FactRow: View {
     }
 }
 
+/// 没录到的一项。
+///
+/// 光说「未检出」等于把人晾在悬崖边上：他知道少了东西，但不知道该干什么，
+/// 而这辈子最好的补救时机就是刚挂断这几分钟。所以能补的项都配一句可以直接问的话。
+/// 补不了的（施压、诱导签自愿离职）不硬凑话术 —— 那几项本来就得靠对方自己说，
+/// 你去问，问出来的也是你说的话。
 struct MissingRow: View {
     let rule: RuleDef
+    @State private var copied = false
+
+    private var askable: Bool { !(rule.ask ?? "").isEmpty }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Circle().stroke(Color.yjLine, lineWidth: 1.5).frame(width: 19, height: 19).padding(.top, 2)
+            Circle()
+                .stroke(askable ? Color.yjSeal.opacity(0.55) : Color.yjLine, lineWidth: 1.5)
+                .frame(width: 19, height: 19)
+                .padding(.top, 2)
+
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    Text(rule.label).font(.system(size: 12)).foregroundColor(.yjMuted)
+                    Text(rule.label)
+                        .font(.system(size: 12))
+                        .foregroundColor(askable ? .yjInk : .yjMuted)
                     Text("未检出").font(YJNum.ticket(10.5)).foregroundColor(.yjMuted)
                 }
-                Text("这项在这段录音里没出现。不印，也不推测。")
-                    .font(.system(size: 12))
-                    .foregroundColor(.yjMuted.opacity(0.85))
-                    .fixedSize(horizontal: false, vertical: true)
+
+                if askable, let ask = rule.ask {
+                    Text("这项在这段录音里没出现。还联系得上，可以这样问——")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.yjMuted.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("「\(ask)」")
+                        .font(.custom("Songti SC", size: 13))
+                        .foregroundColor(.yjInk)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+
+                    Button {
+                        UIPasteboard.general.string = ask
+                        withAnimation(YJMotion.tap) { copied = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                            withAnimation(YJMotion.tap) { copied = false }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 9.5))
+                            Text(copied ? "已复制" : "复制这句")
+                                .font(.system(size: 10.5))
+                        }
+                        .foregroundColor(copied ? .yjGold : .yjMuted)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(Color.yjInk.opacity(0.13), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 3)
+
+                    // 补录要单独存一份。这句必须写在提示旁边 ——
+                    // 人会想「是不是接在前面那条上重录」，那等于动原始录音。
+                    Text("补的时候另起一条，别和这段接在一起。")
+                        .font(.system(size: 10))
+                        .foregroundColor(.yjMuted.opacity(0.75))
+                        .padding(.top, 4)
+                } else {
+                    Text("这项在这段录音里没出现。它在对话里得对方自己说，问不出来。不印，也不推测。")
+                        .font(.system(size: 12))
+                        .foregroundColor(.yjMuted.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(14)
         .background(Color.yjCard)
         .clipShape(RoundedRectangle(cornerRadius: YJRadius.card))
-        .opacity(0.75)
+        .overlay(
+            RoundedRectangle(cornerRadius: YJRadius.card)
+                .stroke(askable ? Color.yjSeal.opacity(0.18) : Color.clear, lineWidth: 1)
+        )
+        .opacity(askable ? 1 : 0.62)
     }
 }
 
@@ -3389,6 +3801,9 @@ struct EvidenceView: View {
     @State private var albumTip: String?
     @State private var albumSavedCount: [String: Int] = [:]
     @StateObject private var audioPlayer = EvidenceAudioPlayer()
+    /// 整理好的交付包。非 nil 就弹面板，让发之前先看清几份、什么顺序。
+    @State private var delivery: DeliveryPackage?
+    @State private var preparingDelivery = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -3534,10 +3949,11 @@ struct EvidenceView: View {
 
                 // 只有 PDF 的话，对方拿到的是「一份说法」。录音跟着一起走，
                 // 他才能自己核对那串 SHA-256——证据要能被核对，才叫证据。
-                ExportRow(icon: "shippingbox", name: "证据包 · PDF + 原始录音",
+                ExportRow(icon: "shippingbox",
+                          name: preparingDelivery ? "正在整理这一套…" : "证据包 · 带编号的一套",
                           detail: doc.hasAudio
-                          ? "两份一起发，对方可自行核对指纹"
-                          : "这份没关联录音文件，只能发 PDF") {
+                          ? "按 1、2、3 命名，附一段可直接转发给对方的话"
+                          : "这份没关联录音，只发得出一份 PDF") {
                     exportBundle(doc)
                 }
 
@@ -3566,6 +3982,18 @@ struct EvidenceView: View {
             Button("知道了", role: .cancel) { albumTip = nil }
         } message: {
             Text(albumTip ?? "")
+        }
+        // 交付面板：先让人看清发几份、按什么顺序，再弹系统分享。
+        .sheet(item: $delivery) { pkg in
+            DeliverySheet(package: pkg) {
+                delivery = nil
+                // 等面板收完再弹系统分享，两张模态不会互相吞。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    SharePresenter.present(pkg.files.map(\.url))
+                }
+            }
+            .presentationDetents([.fraction(0.82)])
+            .presentationDragIndicator(.hidden)
         }
     }
 
@@ -3655,45 +4083,20 @@ struct EvidenceView: View {
         }
     }
 
-    /// 证据包：PDF 加原始录音，一次交出去。
-    /// 微信一次只收一个附件，会连发两条——所以下面这句得提前说清，别让对方以为漏了。
+    /// 证据包：把散件整理成一套再交出去。
+    ///
+    /// 以前是三项一起甩给系统面板：微信拆成三条消息，名字互不相干，
+    /// 音频还带着入库时的随机前缀，收的人认不出哪份是哪份，只能回头问。
+    /// 现在先整理成 `编号-用途` 的名字、弹出面板说清顺序和该说的话，再发。
     private func exportBundle(_ doc: EvidenceDoc) {
+        guard !preparingDelivery else { return }
+        preparingDelivery = true
         Task { @MainActor in
+            defer { preparingDelivery = false }
             do {
-                var items: [Any] = []
-                var warning: String?
-
-                if let stamp = doc.stamp, let original = StampStore.originalURL(stamp, code: doc.code) {
-                    // 盖过章的一律发原件。回执跟着一起走，否则对方只有一份 PDF、无从核对。
-                    items.append(original)
-                    if let receipt = StampStore.receiptURL(stamp, code: doc.code) {
-                        items.append(receipt)
-                    }
-                } else {
-                    let result = try await PDFRemote.make(doc)
-                    items.append(result.url)
-                    warning = result.warning
-                }
-
-                if let audio = AudioImporter.fileURL(for: doc.audioFileName) {
-                    items.append(audio)
-                }
-                SharePresenter.present(items)
-
-                var notes: [String] = []
-                if let warning { notes.append(warning) }
-                let stamped = doc.stamp != nil
-                if items.count > 1 {
-                    notes.append("共 \(items.count) 份，微信一次只收一个附件，会分成 \(items.count) 条消息发出去。")
-                }
-                if stamped {
-                    notes.append("顺序：先发原件 PDF，再发 .tsr 回执，最后是录音。回执那个文件对方可能不知道是什么，跟他说一句「用 openssl 能验」。")
-                } else if items.count == 1 {
-                    notes.append("这份没关联录音文件，只发了 PDF。完整性声明里那行「未关联音频」是照实写的，不是漏印。")
-                }
-                state.notice = notes.joined(separator: " ")
+                delivery = try await Delivery.make(doc)
             } catch {
-                state.report(error, prefix: "打包证据")
+                state.report(error, prefix: "整理证据包")
             }
         }
     }
@@ -4732,6 +5135,13 @@ struct SettingsSheet: View {
     // 时间戳地址：留空就是不做时间戳，界面不许暗示「已存证」
     @State private var tsa = BackendConfig.tsaURL?.absoluteString ?? ""
     @State private var tsaHint = ""
+    // 应用锁：默认关。开关只是个入口，真正生效要先把码设出来。
+    // 关掉要先验一次码 —— 不然谁拿到这台已解锁的手机，进来一拨就全看见了。
+    @State private var lockOn = AppLock.isEnabled
+    @State private var lockAfter = AppLock.afterSeconds
+    @State private var faceOn = AppLock.faceIDEnabled
+    @State private var showPasscodeSetup = false
+    @State private var showUnlockToDisable = false
 
     /// 「这条道花不花钱」这半句。
     /// 手机那条自己就知道答案；服务器那条只能问服务端，问不到就老实写「没问到」，
@@ -4758,6 +5168,86 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                // 排在最上面：锁是进门前的事，比后端地址更靠前。
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { lockOn },
+                        set: { on in
+                            if on {
+                                // 之前设过码（后来关了），再打开不用重设。
+                                if AppLock.hasPasscode {
+                                    AppLock.isEnabled = true
+                                    lockOn = true
+                                } else {
+                                    showPasscodeSetup = true
+                                }
+                            } else {
+                                showUnlockToDisable = true
+                            }
+                        }
+                    )) {
+                        Text("应用锁")
+                    }
+                    .tint(.yjSeal)
+
+                    if lockOn {
+                        Button {
+                            showPasscodeSetup = true
+                        } label: {
+                            HStack {
+                                Text("6 位数字")
+                                Spacer()
+                                Text("重设").foregroundColor(.yjMuted).font(.system(size: 12.5))
+                            }
+                        }
+                        .foregroundStyle(Color.yjInk)
+
+                        Toggle(isOn: Binding(
+                            get: { faceOn },
+                            set: { on in
+                                faceOn = on
+                                AppLock.faceIDEnabled = on
+                            }
+                        )) {
+                            Text("\(AppLock.biometryName)解锁")
+                        }
+                        .tint(.yjSeal)
+                        .disabled(!AppLock.biometryAvailable)
+
+                        HStack {
+                            Text("离开多久上锁")
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { lockAfter },
+                                set: { v in
+                                    lockAfter = v
+                                    AppLock.afterSeconds = v
+                                }
+                            )) {
+                                Text("10 秒").tag(10.0)
+                                Text("30 秒").tag(30.0)
+                                Text("1 分钟").tag(60.0)
+                                Text("5 分钟").tag(300.0)
+                            }
+                            .pickerStyle(.menu)
+                            .tint(.yjMuted)
+                        }
+
+                        Button {
+                            LockState.shared.lockNow()
+                        } label: {
+                            Text("现在就锁上")
+                        }
+                        .foregroundStyle(Color.yjInk)
+                    }
+                } header: {
+                    Text("只有你能打开")
+                } footer: {
+                    Text(lockOn
+                         ? "开了以后，每次进来先验一次，别人拿着手机也翻不到。录音进行中放宽到 5 分钟 —— 录到一半切出去回个微信，不该回来先输码。忘了那 6 位码没有后门可以找回；侧载包重装会清掉它，跟着一起清掉的还有材料，所以码要另外记一份。"
+                         : "默认关着。要不要加锁是你自己的事 —— 打开它，录音、转写、材料就都要先验一次才看得到；不打开，这台手机谁拿着都能看。")
+                }
+
                 Section {
                     TextField("http://192.168.1.8:8710", text: $address)
                         .foregroundStyle(Color.yjInk)
@@ -5035,6 +5525,16 @@ struct SettingsSheet: View {
             // 截图分支专用：设置页一出现就把这一页推上去
             .onAppear {
                 if state.openPrivacy { showPrivacy = true }
+                // 首页那张卡点「设 6 位数字」过来：直接把设码页推上去，
+                // 不让人自己在设置里再找一遍「哪一项是设码」。
+                if state.openLockSetup {
+                    state.openLockSetup = false
+                    // 设置页自己还在进场，这会儿立 fullScreenCover 会被吞掉。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        showPasscodeSetup = true
+                    }
+                }
+                lockOn = AppLock.isEnabled
             }
             .navigationDestination(isPresented: $showPrivacy) {
                 PrivacyPolicyView()
@@ -5062,6 +5562,38 @@ struct SettingsSheet: View {
         .tint(.yjInk)
         // 进来就问一句服务端「识别要不要花钱」。问不到就写「未确认」，不猜。
         .task { await state.refreshServerCost() }
+        // 设码：取消就保持原样（开关弹回关），设完才算真正开启。
+        .fullScreenCover(isPresented: $showPasscodeSetup) {
+            PasscodeSetupView(
+                onCancel: {
+                    showPasscodeSetup = false
+                    lockOn = AppLock.isEnabled
+                },
+                onDone: {
+                    showPasscodeSetup = false
+                    AppLock.isEnabled = true
+                    AppLock.tipDismissed = true   // 已经开了，那条提示没意义了
+                    lockOn = true
+                    lockAfter = AppLock.afterSeconds
+                    faceOn = AppLock.faceIDEnabled
+                }
+            )
+        }
+        // 关锁前先验一次码
+        .sheet(isPresented: $showUnlockToDisable) {
+            PasscodeCheckView(
+                title: "关掉应用锁",
+                onPass: {
+                    AppLock.isEnabled = false
+                    lockOn = false
+                    showUnlockToDisable = false
+                },
+                onCancel: {
+                    showUnlockToDisable = false
+                    lockOn = AppLock.isEnabled
+                }
+            )
+        }
     }
 
     private func save() {
