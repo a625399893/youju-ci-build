@@ -781,7 +781,7 @@ struct LockSuggestionCard: View {
                 .foregroundColor(Color.yjInk)
                 .padding(.top, 7)
 
-            Text("这台手机上已经有一份材料了 —— 录音、逐字稿、证据都在里面。\n加 6 位数字或\(AppLock.biometryName)，之后每次进来先验一次：手机递给别人，也翻不到。")
+            Text("录音、逐字稿、证据都存在这台手机上，现在谁拿着都能打开。\n加 6 位数字或\(AppLock.biometryName)，之后每次进来先验一次：手机递给别人，也翻不到。")
                 .font(.system(size: 13))
                 .lineSpacing(6)
                 .foregroundColor(Color.yjInk.opacity(0.58))

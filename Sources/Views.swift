@@ -432,17 +432,15 @@ struct RootView: View {
             // 从设置页回来要重新算：可能刚开了锁，那条提示就该撤掉。
             refreshLockTip()
         }
-        .onChange(of: state.step) { step in
-            offerLockIfNeeded(step)
-        }
         .onAppear {
             if !didBootLock {
                 didBootLock = true
                 lock.boot()
                 refreshLockTip()
+                offerLockAtLaunch()
             }
         }
-        // 提示卡：第一份材料出来之后才问一次，之后再不打扰。
+        // 提示卡：装完第一次打开问一次，之后再不打扰。
         .sheet(isPresented: $showLockSuggest) {
             LockSuggestionCard(
                 onSetup: {
@@ -469,17 +467,13 @@ struct RootView: View {
         showLockTip = AppLock.hasPrompted && !AppLock.isEnabled && !AppLock.tipDismissed
     }
 
-    /// 浮卡只在有第一份真实材料、并且还没开锁的时候提一次。
-    /// 示例数据不算 —— 那是我们自己的样例，不是他的事。
-    private func offerLockIfNeeded(_ step: FlowStep) {
-        guard step == .evidence,
-              state.doc != nil,
-              !state.doc!.isDemo,
-              !AppLock.isEnabled,
-              !AppLock.hasPrompted else { return }
+    /// 装完第一次打开时问一次要不要加锁 —— 加不加是他的事，我们只提一次。
+    /// 跳过之后只剩首页那条细提示，不再弹卡。
+    private func offerLockAtLaunch() {
+        guard !AppLock.isEnabled, !AppLock.hasPrompted else { return }
         AppLock.hasPrompted = true
-        // 等证据页立稳再浮上来，否则卡片和页面进场动画会撞在一起。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+        // 等首页立稳再浮上来，别和启动动画撞在一起。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             showLockSuggest = true
         }
     }
@@ -5553,53 +5547,53 @@ struct SettingsSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
+            // 设码页与验码页都挂在这里 —— 也就是 NavigationStack **里面**，和隐私页同一层。
+            //
+            // 这两页一直推不出来，根因是先前挂在了 .task 那一层：那已经在栈外面了，
+            // navigationDestination 放那种位置不报错、也不做事。多花两轮构建才定位到。
+            //
+            // isPresented 绑 AppState 上的标志：类引用，视图重建也不会丢值。
+            .navigationDestination(isPresented: Binding(
+                get: { state.lockSetupPresented },
+                set: { state.lockSetupPresented = $0 }
+            )) {
+                PasscodeSetupView(
+                    onCancel: {
+                        state.lockSetupPresented = false
+                        lockOn = AppLock.isEnabled
+                    },
+                    onDone: {
+                        state.lockSetupPresented = false
+                        AppLock.isEnabled = true
+                        AppLock.tipDismissed = true
+                        lockOn = true
+                        lockAfter = AppLock.afterSeconds
+                        faceOn = AppLock.faceIDEnabled
+                    }
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            }
+            // 关锁前先验一次码。同样走导航栈，不和设置页这张 sheet 打架。
+            .navigationDestination(isPresented: $showUnlockToDisable) {
+                PasscodeCheckView(
+                    title: "关掉应用锁",
+                    onPass: {
+                        AppLock.isEnabled = false
+                        lockOn = false
+                        showUnlockToDisable = false
+                    },
+                    onCancel: {
+                        showUnlockToDisable = false
+                        lockOn = AppLock.isEnabled
+                    }
+                )
+            }
         }
         // Form 默认把按钮和输入文字都染成系统蓝，跟这个 App 的墨蓝/朱红不是一套。
         // 挂在 NavigationStack 外层才能连导航栏的「完成」一起变。
         .tint(.yjInk)
         // 进来就问一句服务端「识别要不要花钱」。问不到就写「未确认」，不猜。
         .task { await state.refreshServerCost() }
-        // 设码页：在设置页自己的导航栈里推一页。
-        //
-        // 之前挂了两种写法都不出：一是 sheet 里套 fullScreenCover，二是 onAppear 里延迟
-        // 几百毫秒再写 @State —— 后者捕获的是 View 副本，视图一重绘写入就丢了。
-        // 现在 isPresented 直接绑 AppState 上的标志，类引用，重建也不会丢；
-        // 也不用延迟，开关是状态驱动的，栈一就绪就推。
-        .navigationDestination(isPresented: Binding(
-            get: { state.lockSetupPresented },
-            set: { state.lockSetupPresented = $0 }
-        )) {
-            PasscodeSetupView(
-                onCancel: {
-                    state.lockSetupPresented = false
-                    lockOn = AppLock.isEnabled
-                },
-                onDone: {
-                    state.lockSetupPresented = false
-                    AppLock.isEnabled = true
-                    AppLock.tipDismissed = true
-                    lockOn = true
-                    lockAfter = AppLock.afterSeconds
-                    faceOn = AppLock.faceIDEnabled
-                }
-            )
-            .toolbar(.hidden, for: .navigationBar)
-        }
-        // 关锁前先验一次码。同样走导航栈，不和设置页这张 sheet 打架。
-        .navigationDestination(isPresented: $showUnlockToDisable) {
-            PasscodeCheckView(
-                title: "关掉应用锁",
-                onPass: {
-                    AppLock.isEnabled = false
-                    lockOn = false
-                    showUnlockToDisable = false
-                },
-                onCancel: {
-                    showUnlockToDisable = false
-                    lockOn = AppLock.isEnabled
-                }
-            )
-        }
     }
 
     private func save() {
