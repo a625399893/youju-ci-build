@@ -108,6 +108,36 @@ jobs:
           path: /tmp/build.log
           retention-days: 7
 
+      - name: archive（真机 arm64，不签名）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project YouJu.xcodeproj \
+            -scheme YouJu \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/YouJu.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            archive 2>&1 | tee /tmp/archive.log
+
+      - name: 把 archive 报错写进摘要
+        if: failure()
+        run: |
+          echo "### 真机编译报错" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|error " /tmp/archive.log | head -50 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传 archive 日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-log
+          path: /tmp/archive.log
+          retention-days: 7
+
       # 编译过了只说明语法对，说明不了「长什么样」。
       # 模拟器可以不签名直接装 App，截图就是真实渲染结果 —— 不用买 Mac，也不用真机。
       # 截图只是旁证，不是产物。挂在它上面会连带 ipa 一起丢 ——
@@ -189,28 +219,6 @@ jobs:
       # 免费账户的 macOS runner 一次只给一个实例，排队满 15 分钟就被系统取消，
       # 报出来只有 cancelled、日志一个字都没有 —— 这件事踩过两次。
       # 现在并进同一个 job：一次抢到实例，编译、截图、打包全在里面，不用再排第二队。
-      - name: archive（真机 arm64，不签名）
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project YouJu.xcodeproj \
-            -scheme YouJu \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath build/YouJu.xcarchive \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            archive 2>&1 | tee /tmp/archive.log
-
-      - name: 把 archive 报错写进摘要
-        if: failure()
-        run: |
-          echo "### 真机编译报错" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -E "error:|error " /tmp/archive.log | head -50 >> "$GITHUB_STEP_SUMMARY" || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-
       - name: 包成 ipa
         run: |
           set -e
