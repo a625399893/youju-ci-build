@@ -3974,13 +3974,6 @@ struct EvidenceView: View {
         .onAppear {
             guard !sheetIn else { return }
             sheetIn = true
-            // 交付面板平时要点「证据包」那一行才出来。截图循环需要一个能进验收图的画面，
-            // 否则「先看清几份再发」这件事只有开发者自己知道。
-            if AppState.isShot,
-               ProcessInfo.processInfo.arguments.contains("delivery"),
-               let d = state.doc {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { self.exportBundle(d) }
-            }
         }
         .alert("存到相册", isPresented: Binding(
             get: { albumTip != nil },
@@ -3991,9 +3984,16 @@ struct EvidenceView: View {
             Text(albumTip ?? "")
         }
         // 交付面板：先让人看清发几份、按什么顺序，再弹系统分享。
-        .sheet(item: $delivery) { pkg in
+        .sheet(item: Binding(
+            get: { delivery ?? state.shotPackage },
+            set: { v in
+                delivery = v
+                if v == nil { state.shotPackage = nil }
+            }
+        )) { pkg in
             DeliverySheet(package: pkg) {
                 delivery = nil
+                state.shotPackage = nil
                 // 等面板收完再弹系统分享，两张模态不会互相吞。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     SharePresenter.present(pkg.files.map(\.url))

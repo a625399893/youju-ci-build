@@ -543,8 +543,6 @@ struct PasscodeSetupView: View {
             case .biometry:
                 biometryStep
             }
-
-            Spacer(minLength: 0)
         }
         .background(Color.yjPaper.ignoresSafeArea())
     }
@@ -578,6 +576,10 @@ struct PasscodeSetupView: View {
             boxes
                 .padding(.top, 30)
 
+            // 原来键盘跟着标题一路堆在屏幕上半截，底下空出近三分之一屏。
+            // 拇指够不着，看着也头重脚轻。撑一个 Spacer 把它压到底。
+            Spacer(minLength: 18)
+
             VStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { row in
                     HStack(spacing: 12) {
@@ -596,6 +598,7 @@ struct PasscodeSetupView: View {
             }
             .padding(.horizontal, 22)
             .padding(.top, 34)
+            .padding(.bottom, 10)
         }
     }
 
@@ -955,8 +958,7 @@ struct PasscodeCheckView: View {
                     }
                 }
                 .padding(.horizontal, 22)
-
-                Spacer(minLength: 0)
+                .padding(.bottom, 10)
             }
             .background(Color.yjPaper.ignoresSafeArea())
             .toolbar {

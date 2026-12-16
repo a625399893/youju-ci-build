@@ -190,6 +190,11 @@ final class AppState: ObservableObject {
     /// 设置页打开后直接把设码页推上去，不让人自己再去组里找一遍。
     @Published var openLockSetup = false
 
+    /// 截图专用：`-YJShot delivery` 时在这里放一个整理好的交付包，
+    /// 证据页看到它就弹面板。走 onAppear 不可靠 —— 那种写法要求视图是头一回出现，
+    /// 而 SwiftUI 完全可能在切页之前就把它建过一次。
+    @Published var shotPackage: DeliveryPackage?
+
     /// 引导从第几页开始。只有截图分支会设成 1 或 2，正常打开恒为 0。
     @Published var introStartPage = 0
 
@@ -1001,9 +1006,15 @@ final class AppState: ObservableObject {
             step = .facts
         case "evidence":   step = .evidence
         case "delivery":
-            // 证据页上那张交付面板：靠 EvidenceView 自己在 onAppear 里弹出，
-            // 这里只负责把页面落到证据页。
+            // 证据页上那张交付面板。包在这里就整理好，页面一出现就有东西可弹。
             step = .evidence
+            if let d = doc {
+                Task { @MainActor in
+                    shotPackage = try? await Delivery.make(d)
+                    NSLog("[YJ] shot=delivery package=%@",
+                          shotPackage == nil ? "nil" : "\(shotPackage!.files.count) 份")
+                }
+            }
         case "privacy":
             // 隐私政策在设置页里再往下一层，截图得两条一起铺，否则这一页没人见过
             step = .home
