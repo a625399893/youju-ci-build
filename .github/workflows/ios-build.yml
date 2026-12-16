@@ -158,7 +158,7 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           mkdir -p shots
           # 每页单独起一次：启动参数 YJShot 决定落在哪一页，截图要的是稳定画面
-          for shot in splash home homepending uploading pendingimport recordingdraft importing transcript facts evidence history settings lock delivery privacy; do
+          for shot in splash home homepending uploading pendingimport recordingdraft importing transcript facts evidence history settings lock passcheck delivery privacy; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
             sleep 9
@@ -180,7 +180,7 @@ jobs:
           xcrun simctl terminate "$UDID" com.youju.app || true
           # 深色那套是独立主题，只截浅色等于没验。切外观再走一遍，文件名带 dark- 前缀。
           xcrun simctl ui "$UDID" appearance dark
-          for shot in home evidence history lock delivery; do
+          for shot in home evidence history lock passcheck delivery; do
             xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
             xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
             sleep 9

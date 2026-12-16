@@ -660,6 +660,9 @@ private struct NavGlyphShape: Shape {
 }
 
 private struct BottomNav: View {
+    /// 选中那颗 pill 的坐标靠它跨格传递：切页时是同一块在滑过去，不是两块轮流亮。
+    @Namespace private var pillNS
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     private var isDark: Bool { scheme == .dark }
     let active: NavSlot
@@ -697,6 +700,9 @@ private struct BottomNav: View {
         // 64 的时候整条读起来是「被压扁的一条」，像页脚不像导航。
         // 加高到 72，pill 跟着长到 50 —— 字和图标一个没动，只是给了条子该有的厚度。
         .frame(height: 72)
+        // pill 的位移。弹簧参数偏紧（0.34 / 0.84）：导航是背景动作，
+        // 弹过头会把视线从页面上拽走。
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84), value: active)
         // 液态玻璃，照 web 那份 480×77 的 .glass 逐条对：
 //   bg      —— rgba(255,255,255,.12)，是白玻璃不是黑玻璃
 //   inset   —— 顶 1pt 63%、整圈 1pt 21%、底 1pt 17%，三条合成一条渐变边
@@ -741,6 +747,50 @@ private struct BottomNav: View {
         return isDark ? Color.white.opacity(0.62) : ink.opacity(0.46)
     }
 
+    /// 选中那颗 pill。两套画法原样保留（浅色玻璃、深色米白实心），
+    /// 只把位置交给 matchedGeometryEffect —— 让它在格与格之间滑，
+    /// 而不是这一格亮起、那一格同时灭掉。
+    @ViewBuilder
+    private var pillFill: some View {
+        // 浅色这边是一块「玻璃里的玻璃」：材料打底、白 42% 提亮。
+        // 原来这里是实心 Color.white，两块实心白叠在一起，pill 成了一块
+        // 贴死在条子上的板 —— 底下什么都透不上来，看着也撑。
+        // 换成材料 + 白之后，透过它能看见底下那行列表和条子自己的白。
+        // 宽度 100（左右各让 5.5）：88 太窄像一枚扣子，104 又顶回贴边，
+        // 100 是它既不撑满、也不缩成扣子的那一档。
+        //
+        // 深色不走这条：近黑底上 62% 白只能落成一块灰，墨字压上去就闷了，
+        // 而且深色页面底下本来就没有东西可透 —— 通透在那儿是没有意义的。
+        // 所以深色回到实心米白，让选中那格成为整条上最亮的一块。
+        if isDark {
+            Capsule(style: .continuous)
+                .fill(Color(red: 0.937, green: 0.925, blue: 0.906))
+                .shadow(color: Color.black.opacity(0.22), radius: 8, y: 2)
+                .shadow(color: Color.black.opacity(0.10), radius: 2, y: 1)
+                .padding(.horizontal, 5.5)
+        } else {
+            ZStack {
+                Capsule(style: .continuous).fill(.ultraThinMaterial)
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.42))
+            }
+            // 它自己的一条亮边：上沿 90%、下沿 52%，就是这块玻璃的厚度。
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.90), location: 0.00),
+                                .init(color: Color.white.opacity(0.52), location: 1.00)
+                            ],
+                            startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1)
+            }
+            .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+            .padding(.horizontal, 5.5)
+        }
+    }
+
     private func slot(glyph: NavGlyph.Kind, title: String, isOn: Bool,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -756,43 +806,8 @@ private struct BottomNav: View {
             .frame(maxWidth: .infinity, minHeight: 50)
             .background {
                 if isOn {
-                    // 浅色这边是一块「玻璃里的玻璃」：材料打底、白 42% 提亮。
-                    // 原来这里是实心 Color.white，两块实心白叠在一起，pill 成了一块
-                    // 贴死在条子上的板 —— 底下什么都透不上来，看着也撑。
-                    // 换成材料 + 白之后，透过它能看见底下那行列表和条子自己的白。
-                    // 宽度 100（左右各让 5.5）：88 太窄像一枚扣子，104 又顶回贴边，
-                    // 100 是它既不撑满、也不缩成扣子的那一档。
-                    //
-                    // 深色不走这条：近黑底上 62% 白只能落成一块灰，墨字压上去就闷了，
-                    // 而且深色页面底下本来就没有东西可透 —— 通透在那儿是没有意义的。
-                    // 所以深色回到实心米白，让选中那格成为整条上最亮的一块。
-                    if isDark {
-                        Capsule(style: .continuous)
-                            .fill(Color(red: 0.937, green: 0.925, blue: 0.906))
-                            .shadow(color: Color.black.opacity(0.22), radius: 8, y: 2)
-                            .shadow(color: Color.black.opacity(0.10), radius: 2, y: 1)
-                            .padding(.horizontal, 5.5)
-                    } else {
-                        ZStack {
-                            Capsule(style: .continuous).fill(.ultraThinMaterial)
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(0.42))
-                        }
-                        // 它自己的一条亮边：上沿 90%、下沿 52%，就是这块玻璃的厚度。
-                        .overlay {
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: Color.white.opacity(0.90), location: 0.00),
-                                            .init(color: Color.white.opacity(0.52), location: 1.00)
-                                        ],
-                                        startPoint: .top, endPoint: .bottom),
-                                    lineWidth: 1)
-                        }
-                        .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
-                        .padding(.horizontal, 5.5)
-                    }
+                    pillFill
+                        .matchedGeometryEffect(id: "navPill", in: pillNS)
                 }
             }
             .contentShape(Rectangle())
@@ -5533,6 +5548,12 @@ struct SettingsSheet: View {
                     state.lockSetupPresented = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         state.lockSetupPresented = true
+                    }
+                }
+                // 验码页是这一页自己的 @State，视图已经挂上了，直接延一帧写就行。
+                if state.unlockCheckPresented {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        showUnlockToDisable = true
                     }
                 }
             }

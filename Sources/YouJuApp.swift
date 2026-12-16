@@ -196,6 +196,8 @@ final class AppState: ObservableObject {
     /// 原先挂在设置页的 onAppear 里、延迟几百毫秒再立 cover —— 那个闭包捕获的是 View 副本，
     /// 视图一重绘 @State 就丢了，实测十次有两三次什么都不弹。走 AppState 就不受重建影响。
     @Published var lockSetupPresented = false
+    /// 关锁前验码那一页。和设码页同理：截图入口先立标志，设置页挂载后再推进去。
+    @Published var unlockCheckPresented = false
 
     /// 引导从第几页开始。只有截图分支会设成 1 或 2，正常打开恒为 0。
     @Published var introStartPage = 0
@@ -1027,6 +1029,12 @@ final class AppState: ObservableObject {
             // 永远没人见过它长什么样
             step = .home
             showSettings = true
+        case "passcheck":
+            // 关锁前的验码页。它和设码页是两条路，界面也不同（六格 + 取消），
+            // 之前从来没进过截图，等于没人验收过。
+            step = .home
+            showSettings = true
+            unlockCheckPresented = true
         case "lock":
             // 设 6 位码那一页：开设置页，标志立着，设置页一出现就推进去。
             // 和人在设置里点「应用锁」走的是同一条路，截出来的才是真界面。
