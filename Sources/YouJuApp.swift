@@ -67,6 +67,8 @@ final class AppState: ObservableObject {
     /// 不再 2 秒冲到头再干等 —— 那不叫进度，那叫卡死。
     @Published var elapsed: Double = 0
     @Published var estimated: Double = 0
+    /// 进度条的起点：真录音要从 3% 起步、留出上传那一段，示例数据不用。
+    private var progressBase: Double = 0.03
     /// 0 = 还在语音识别，1 = 已经拿到逐字稿、正在抽事实
     private var stage: Int = 0
     @Published var doc: EvidenceDoc?
@@ -100,6 +102,12 @@ final class AppState: ObservableObject {
     /// 转写跑完时用户已经不在等待页上了，结果先放这儿，首页给一条可点的提醒。
     /// 绝不替他换页 —— 他可能正在导入下一段，或者在改上一份的诉求。
     @Published var pendingDoc: EvidenceDoc?
+    /// 上一次没跑完的导入。只有进程被系统收走那一类才会留到今天 ——
+    /// 成功和报错都会把它删掉，所以它出现在首页，就代表「这一通真的断了」。
+    @Published var pendingImport: PendingImport?
+    /// 录到一半被系统收走的那一通。和 pendingImport 是一对：
+    /// 一个是「录完了没转完」，一个是「连录音都没录完」。
+    @Published var recordingDraft: RecordingDraft?
     @Published var errorMessage: String?
     @Published var history: [EvidenceDoc] = []
     @Published var pickedFileName: String = ""
@@ -362,6 +370,9 @@ final class AppState: ObservableObject {
             }
         }
         self.history = EvidenceStore.shared.list()
+        // 上一次要是被系统收走了，这里把它捞回来，首页出一条「没转完」的提示。
+        self.pendingImport = PendingImportStore.load()
+        self.recordingDraft = RecordingDraftStore.load()
 
         // 开屏默认要立，但截图分支不要 —— 构建机每次起 App 都是冷启动，
         // 开屏会先盖 3 秒再自己走，把要截的那一页顶掉。
@@ -686,6 +697,14 @@ final class AppState: ObservableObject {
     /// 等于话还没说清楚，人已经被推进流程里了。
     func startRecording() {
         notice = nil
+        // 上一段还没收尾（被打断后自己回了首页）。这一刻不能装作没看见：
+        // recorder 里还压着已经落盘的段，直接开新的一通，它们就成了没人认领的文件。
+        if recorder.hasPendingPieces {
+            interrupted = true
+            notice = "上一段还没收尾 —— 在这页选「接着录」或「就此生成证据」。"
+            step = .recording
+            return
+        }
         switch AVAudioSession.sharedInstance().recordPermission {
         case .granted:
             beginRecordingNow()
@@ -718,6 +737,8 @@ final class AppState: ObservableObject {
     private func beginRecordingNow() {
         interrupted = false
         step = .recording
+        // 草稿要记下这一轮用的是哪套规则，恢复时才知道往哪个场景出材料。
+        recorder.sceneKind = scene
         recorder.start()
     }
 
@@ -729,6 +750,73 @@ final class AppState: ObservableObject {
         recorder.resume()
     }
 
+    // MARK: 没录完的那一通
+
+    private func piece(from p: RecordingDraft.Piece) -> ImportedAudio? {
+        guard let url = AudioImporter.fileURL(for: p.storedName) else { return nil }
+        return ImportedAudio(fileName: p.fileName, localURL: url,
+                             duration: p.duration, byteSize: p.byteSize,
+                             sha256: p.sha256, createdAt: p.createdAt)
+    }
+
+    /// 首页那条「上次那通录音断了」点「接着录」。
+    /// 已存的段原样接回去，接上那一下照旧先响提示音 —— 续录不能变成偷偷录。
+    func resumeInterruptedRecording() {
+        guard let draft = recordingDraft else { return }
+        let restored = draft.pieces.compactMap(piece(from:))
+        guard !restored.isEmpty else {
+            recordingDraft = nil
+            RecordingDraftStore.clear()
+            errorMessage = "那几段录音已经被删掉了，这一条提示一起撤了。"
+            return
+        }
+        recordingDraft = nil
+        scene = draft.scene
+        recorder.restore(pieces: restored, scene: draft.scene,
+                         startedAt: draft.startedAt, note: draft.note)
+        notice = draft.note
+        interrupted = true
+        step = .recording
+        recorder.resume()
+    }
+
+    /// 点「就这份出材料」。断在哪儿是事实，材料里会照写 ——
+    /// 不把两段拼成一句「一通完整电话」。
+    func makeEvidenceFromDraft() {
+        guard let draft = recordingDraft else { return }
+        let restored = draft.pieces.compactMap(piece(from:))
+        guard !restored.isEmpty else {
+            recordingDraft = nil
+            RecordingDraftStore.clear()
+            errorMessage = "那几段录音已经被删掉了，这一条提示一起撤了。"
+            return
+        }
+        recordingDraft = nil
+        scene = draft.scene
+        recorder.restore(pieces: restored, scene: draft.scene,
+                         startedAt: draft.startedAt, note: draft.note)
+        interrupted = false
+        step = .importing
+        Task {
+            guard let audio = await recorder.finish() else {
+                errorMessage = "没读到可用的录音，检查一下「文件 → 我的 iPhone → 有据 → 录音」。"
+                step = .home
+                return
+            }
+            let note = recorder.lastInterruptionNote
+            await runPipeline(audio, interruptionNote: note)
+        }
+    }
+
+    /// 「不用了」。文件一个都不删 —— 那是他真录下来的东西，
+    /// 只是这会儿不打算用，删掉就真没了。
+    func dismissRecordingDraft() {
+        recordingDraft = nil
+        RecordingDraftStore.clear()
+        // 内存里那几段也放掉，否则再点「录音」会被 hasPendingPieces 拦住。
+        recorder.releasePiecesKeepingFiles()
+    }
+
     func finishRecording() {
         Task {
             guard let audio = await recorder.finish() else {
@@ -737,6 +825,9 @@ final class AppState: ObservableObject {
                 step = .home
                 return
             }
+            // 录音已经合成一条交出去了，草稿到此为止。
+            recordingDraft = nil
+            RecordingDraftStore.clear()
             let note = recorder.lastInterruptionNote
             // 打点要在收尾之前取：finish() 之后这一轮的书签就跟着清了。
             let marked = recorder.bookmarks
@@ -825,6 +916,18 @@ final class AppState: ObservableObject {
             return
         }
 
+        if target == "uploading" {
+            // 大文件走分片时的那一段：一行「第几片」，比一句笼统的「正在上传」有用
+            estimated = 60
+            elapsed = 9
+            progress = 0.22
+            statusText = "上传录音 · 3/8 片"
+            pickedFileName = "通话录音 · 12月16日 10:02.m4a"
+            importMeta = "01:07:20 · 49.1 MB · 摘要 3f9a2c18…"
+            step = .importing
+            return
+        }
+
         switch target {
         case "homepending":
             // 首页那条「刚才那通电话转写好了」的提醒，只有这条分支能截到。
@@ -835,6 +938,30 @@ final class AppState: ObservableObject {
             history = EvidenceStore.shared.list()
             step = .home
         case "transcript": step = .transcript
+        case "recordingdraft":
+            // 「录到一半断了」那一张：同样只有真被打断过才会出现。
+            step = .home
+            recordingDraft = RecordingDraft(
+                pieces: [RecordingDraft.Piece(fileName: "现场录音 10:31.m4a",
+                                              storedName: "shot-demo.m4a",
+                                              duration: 748,
+                                              byteSize: 12_300_000,
+                                              sha256: String(repeating: "7c", count: 32),
+                                              createdAt: Date().addingTimeInterval(-1980))],
+                scene: .salary,
+                startedAt: Date().addingTimeInterval(-2100),
+                note: "来电占用了麦克风。已经存好 12:28，可以接着录，也可以就此生成证据。")
+        case "pendingimport":
+            // 首页那条「上次那通没转完」。这张只有在真被打断过之后才会出现，
+            // 截图不单开一条，这个状态就永远没人见过。
+            step = .home
+            pendingImport = PendingImport(fileName: "通话录音 · 12月16日 10:02.m4a",
+                                          storedName: "shot-demo.m4a",
+                                          scene: .salary,
+                                          duration: 4032,
+                                          byteSize: 51_200_000,
+                                          sha256: String(repeating: "3f", count: 32),
+                                          startedAt: Date().addingTimeInterval(-3600))
         case "facts":      step = .facts
         case "factstamped":
             // 章只在用户亲手确认过时才盖，所以这个状态在流程里点一下才有，
@@ -919,6 +1046,37 @@ final class AppState: ObservableObject {
 
         pickedFileName = audio?.fileName ?? "示例通话 · \(scene.displayName).m4a"
         let storedName = audio?.localURL.lastPathComponent ?? ""
+        progressBase = audio == nil ? 0.03 : 0.35
+
+        // 开跑先落一条「这一通在跑」。跑成了删、报错了删（错误已经摆在脸上），
+        // 只剩进程被系统收走的那一种会留到下次启动 —— 首页据此出「接着传」。
+        if let audio {
+            let mark = PendingImport(fileName: audio.fileName,
+                                     storedName: audio.localURL.lastPathComponent,
+                                     scene: scene,
+                                     duration: audio.duration,
+                                     byteSize: audio.byteSize,
+                                     sha256: audio.sha256,
+                                     startedAt: Date())
+            pendingImport = mark
+            PendingImportStore.save(mark)
+        } else {
+            pendingImport = nil
+            PendingImportStore.clear()
+        }
+
+        // 片传到第几片要能看见。`sent == -1` 是「片传完了，开始转写」。
+        RemoteTranscriber.chunkProgress = { [weak self] sent, total in
+            guard let self else { return }
+            if sent < 0 {
+                self.statusText = "语音识别 · 双人分离"
+            } else {
+                self.statusText = "上传录音 · \(sent)/\(total) 片"
+                self.progress = max(self.progress,
+                                    0.03 + 0.32 * Double(sent) / Double(max(1, total)))
+            }
+        }
+        defer { RemoteTranscriber.chunkProgress = nil }
         if let audio {
             importMeta = "\(Segment.mmss(audio.duration)) · \(bytes(audio.byteSize)) · 摘要 \(String(audio.sha256.prefix(8)))…"
         } else {
@@ -933,8 +1091,12 @@ final class AppState: ObservableObject {
 
                 if self.stage == 0 {
                     if self.elapsed <= est {
-                        // 识别阶段：按预估匀速推到 85%
-                        self.progress = 0.03 + 0.82 * (self.elapsed / est)
+                        // 识别阶段从 base 接到 85%。真录音的前三成留给上传 ——
+                        // 大文件要一片一片传，那段进度只认片数，不认秒数；
+                        // 示例数据没有上传，从 3% 起步才不至于一上来就跳到三成五。
+                        // 用 max 保住已经报出去的片数进度，别让计时器把它拉回去。
+                        let base = self.progressBase
+                        self.progress = max(self.progress, base + (0.85 - base) * (self.elapsed / est))
                     } else {
                         // 超过预估：慢速爬，绝不停住，也绝不装快到头
                         self.progress = min(0.86, self.progress + 0.003)
@@ -1057,6 +1219,9 @@ final class AppState: ObservableObject {
             try? EvidenceStore.shared.autoBackup(d)
             doc = d
             history = EvidenceStore.shared.list()
+            // 这一通跑完了，把「没转完」那条记录撤掉，首页不该再提示它。
+            pendingImport = nil
+            PendingImportStore.clear()
 
             // 原来这里无条件跳转。用户中途退回首页后，转写跑完会突然把页面换掉，
             // 上一秒在导入下一段，下一秒被推到别人的逐字稿里 —— 这就是那个没定义的返回。
@@ -1070,10 +1235,23 @@ final class AppState: ObservableObject {
             // 手机没认出来，但服务器这条路还在。这不是出错，是该问一句：
             // 这段录音要不要传出去、要不要花这笔钱，只能用户自己点头。
             ticker.cancel()
+            pendingImport = nil
+            PendingImportStore.clear()
             step = .home
             retryOffer = RetryOffer(audio: audio, interruptionNote: interruptionNote, reason: ask.reason)
+        } catch is CancellationError {
+            // 系统把这次任务收走了（切后台、锁屏、被回收）。不是用户的错，也不该弹错。
+            // 记录留着 —— 首页会出现「上次那通没转完」，他能自己决定什么时候接着来。
+            ticker.cancel()
+            step = .home
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            ticker.cancel()
+            step = .home
         } catch {
             ticker.cancel()
+            // 这一条真报了错，错误已经摆在他脸上了，再挂一条「没转完」只会让人以为有两件事。
+            pendingImport = nil
+            PendingImportStore.clear()
             report(error)
             step = .home
         }
@@ -1159,6 +1337,38 @@ final class AppState: ObservableObject {
     }
 
     // MARK: 历史
+
+    /// 首页那条「上次那通没转完」被点开。
+    ///
+    /// 音频和摘要都还在本地，所以直接把这一段重跑一遍：账本按摘要记，
+    /// 已经传上去的片不会再传第二次，从断的那一片往后接。
+    func resumePendingImport() {
+        guard let p = pendingImport else { return }
+        guard let url = AudioImporter.fileURL(for: p.storedName) else {
+            // 记录还在、音频没了（用户在「文件」里删了）。再点一万次也跑不起来，
+            // 撤掉这条，告诉他为什么，别让首页一直挂一件点不动的事。
+            pendingImport = nil
+            PendingImportStore.clear()
+            errorMessage = "那条录音已经被删掉了，这一条提示一起撤了。"
+            return
+        }
+        let audio = ImportedAudio(fileName: p.fileName,
+                                  localURL: url,
+                                  duration: p.duration,
+                                  byteSize: p.byteSize,
+                                  sha256: p.sha256,
+                                  createdAt: p.startedAt)
+        scene = p.scene
+        // 立刻撤掉提示：马上要进等待页了，首页再挂着「没转完」就是自相矛盾。
+        pendingImport = nil
+        Task { await runPipeline(audio) }
+    }
+
+    /// 「不用了」。只在他亲手点忽略时调用 —— 没跑完的记录不能自己消失。
+    func dismissPendingImport() {
+        pendingImport = nil
+        PendingImportStore.clear()
+    }
 
     /// 首页那条「转写好了」的提醒被点开时，进转写页而不是证据页：
     /// 说话人归属得先过一眼，证据页上的每一句都挂着这个归属。

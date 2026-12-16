@@ -419,3 +419,119 @@ extension EvidenceStore {
         return result
     }
 }
+
+// MARK: - 没跑完的导入
+
+/// 「这一通还没转完」这件事得能活过 App 被杀。
+///
+/// 进程被系统收走、用户切走再没回来，这些时候 catch 根本跑不到，
+/// 界面上什么都不会留下 —— 第二天打开，用户只记得自己导过一通电话，
+/// 却找不到它在哪。所以开跑前先落一条：跑成了删、报错了删（错误已经摆在
+/// 脸上了），只剩「莫名其妙消失」的那一种留着，首页据此出提示条。
+struct PendingImport: Codable, Identifiable {
+    var id: String { sha256 }
+    var fileName: String
+    var storedName: String
+    var scene: SceneKind
+    var duration: Double
+    var byteSize: Int
+    var sha256: String
+    var startedAt: Date
+}
+
+enum PendingImportStore {
+
+    private static var fileURL: URL? {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Uploads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("pending-import.json")
+    }
+
+    static func load() -> PendingImport? {
+        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        let p = try? JSONDecoder().decode(PendingImport.self, from: data)
+        // 音频被用户从「文件」里删了、或者系统清了容器，这条记录就是个死链。
+        // 留着只会让首页天天提示一件点不动的事。
+        guard let p, AudioImporter.fileURL(for: p.storedName) != nil else {
+            clear()
+            return nil
+        }
+        return p
+    }
+
+    static func save(_ p: PendingImport) {
+        guard let url = fileURL, let data = try? JSONEncoder().encode(p) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func clear() {
+        guard let url = fileURL else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+// MARK: - 没录完的录音
+
+/// 录音被打断（来电、闹钟、别人抢麦克风）之后已经存下来的那几段。
+///
+/// 这些段本来只活在一个内存数组里：App 一被系统收走，数组没了，磁盘上却
+/// 还躺着几段 m4a —— 用户回到首页什么都看不到，只记得自己录过一通电话。
+/// 所以每收一段就落一次盘，首页据此出「断了，已经存了多久」。
+struct RecordingDraft: Codable {
+    struct Piece: Codable {
+        var fileName: String
+        var storedName: String
+        var duration: Double
+        var byteSize: Int
+        var sha256: String
+        var createdAt: Date
+    }
+
+    var pieces: [Piece]
+    var scene: SceneKind
+    var startedAt: Date
+    /// 上次那句中断说明（「来电占用了麦克风……」），恢复时接着显示。
+    var note: String?
+
+    var savedSeconds: Double { pieces.reduce(0) { $0 + $1.duration } }
+}
+
+enum RecordingDraftStore {
+
+    private static var fileURL: URL? {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Uploads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("recording-draft.json")
+    }
+
+    static func load() -> RecordingDraft? {
+        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        guard let draft = try? JSONDecoder().decode(RecordingDraft.self, from: data) else {
+            clear()
+            return nil
+        }
+        // 段文件被删光/被系统清了容器，这条草稿就是死链 —— 别再提示一件点不动的事。
+        let alive = draft.pieces.filter { AudioImporter.fileURL(for: $0.storedName) != nil }
+        guard !alive.isEmpty else {
+            clear()
+            return nil
+        }
+        if alive.count == draft.pieces.count { return draft }
+        var trimmed = draft
+        trimmed.pieces = alive
+        save(trimmed)
+        return trimmed
+    }
+
+    static func save(_ draft: RecordingDraft) {
+        guard let url = fileURL, let data = try? JSONEncoder().encode(draft) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func clear() {
+        guard let url = fileURL else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}

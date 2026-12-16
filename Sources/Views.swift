@@ -573,81 +573,65 @@ private struct BottomNav: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 64)
-        // 液态玻璃：材料负责模糊身后的页面，深色负责压回本来的调子，
-        // 顶上一道斜光负责厚度。缺了第三样，就只是一块涂黑的塑料。
+        // 液态玻璃，四层叠出来，一层都不能省：
+        //   材料糊住身后 → 色层定调 → 受光面给出厚度 → 内反光收住底边。
+        // 再加两道描边：外圈亮边是折射，内圈暗边是玻璃本身的厚度。
         .background {
             ZStack {
                 Capsule(style: .continuous).fill(.ultraThinMaterial)
-                // 白天这层是纸色，不是墨色：导航要浮在纸上，就不该把纸挡掉。
-                // 夜里反过来，压一层近黑，把底下的页面关在后面。
+                // 白天压近黑，夜里换成一层薄白：深色页面上得比页面亮一档，才浮得起来。
                 Capsule(style: .continuous)
-                    // 底下有渐隐接着，0.68 就够了：透到能看见纸，
-                    // 但不至于让滚过去的标题在导航上留影子。
-                    // 白天纯白、夜里比页面亮一档：玻璃得先比身后的纸亮，
-                    // 才谈得上「浮着」。同色只会读成一张贴纸。
-                    .fill(yjDyn("FFFFFF", "14171B").opacity(isDark ? 0.82 : 0.86))
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: (isDark ? Color.white : Color.black)
-                                    .opacity(isDark ? 0.15 : 0.03), location: 0.00),
-                                .init(color: Color.clear, location: 0.34),
-                                .init(color: Color.clear, location: 0.62),
-                                .init(color: (isDark ? Color.white : Color.black)
-                                    .opacity(isDark ? 0.04 : 0.015), location: 1.00)
-                            ],
-                            startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-                // 底边沉一道暗：玻璃下缘比上缘厚，这一笔就是厚度本身。
+                    .fill(isDark ? Color.white.opacity(0.07)
+                                 : Color(red: 0.047, green: 0.055, blue: 0.063).opacity(0.86))
+                // 受光面：光从上打下来，上半圈亮、往中间退干净。
                 Capsule(style: .continuous)
                     .fill(LinearGradient(
                         stops: [
-                            .init(color: Color.clear, location: 0.70),
-                            .init(color: Color.black.opacity(isDark ? 0.00 : 0.05), location: 1.00)
+                            .init(color: Color.white.opacity(isDark ? 0.20 : 0.32), location: 0.00),
+                            .init(color: Color.white.opacity(isDark ? 0.05 : 0.07), location: 0.26),
+                            .init(color: Color.clear, location: 0.58)
+                        ],
+                        startPoint: .top, endPoint: .bottom))
+                // 内反光：液体在底边最厚，光从那儿折回来一档。
+                Capsule(style: .continuous)
+                    .fill(LinearGradient(
+                        stops: [
+                            .init(color: Color.clear, location: 0.62),
+                            .init(color: Color.white.opacity(isDark ? 0.09 : 0.13), location: 1.00)
                         ],
                         startPoint: .top, endPoint: .bottom))
             }
         }
-        // 边缘那圈渐变白：玻璃的「折射」全靠它，粗细只有 1pt，看得见就过头了。
+        // 外圈：左上最亮、走到底再回一点 —— 玻璃边上的光从来不是均匀一圈。
         .overlay {
             Capsule(style: .continuous)
                 .strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: (isDark ? Color.white : Color.black)
-                                .opacity(isDark ? 0.28 : 0.10), location: 0.00),
-                            .init(color: (isDark ? Color.white : Color.black)
-                                .opacity(isDark ? 0.06 : 0.04), location: 0.42),
-                            .init(color: (isDark ? Color.white : Color.black)
-                                .opacity(isDark ? 0.13 : 0.07), location: 1.00)
+                            .init(color: Color.white.opacity(isDark ? 0.30 : 0.44), location: 0.00),
+                            .init(color: Color.white.opacity(0.10), location: 0.34),
+                            .init(color: Color.white.opacity(0.06), location: 0.64),
+                            .init(color: Color.white.opacity(isDark ? 0.16 : 0.26), location: 1.00)
                         ],
                         startPoint: .topLeading, endPoint: .bottomTrailing),
                     lineWidth: 1)
         }
-        // 上半圈一道白光铺面：玻璃被上方光源打到的那个面。
-        // 白天它几乎是白纸上的唯一线索，缺了就是一块白塑料。
+        // 内圈暗边：往里收 1pt 再画，玻璃才有厚度；没有它，边上只是一个倒角。
         .overlay {
             Capsule(style: .continuous)
-                .fill(LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(isDark ? 0.10 : 0.90), location: 0.00),
-                        .init(color: Color.clear, location: 0.50)
-                    ],
-                    startPoint: .top, endPoint: .bottom))
-                .allowsHitTesting(false)
+                .strokeBorder(Color.black.opacity(isDark ? 0.30 : 0.22), lineWidth: 1)
+                .padding(1)
         }
-        // 投影收近、压重：散得太开是「雾」，贴着底边才是「悬着」。
-        .shadow(color: Color.yjInkDeep.opacity(isDark ? 0.45 : 0.20), radius: 18, y: 9)
-        .shadow(color: Color.black.opacity(isDark ? 0.25 : 0.07), radius: 4, y: 1.5)
+        // 落地影收近、压重：贴着底边才是「悬着」，散开就成了「雾」。
+        .shadow(color: Color.black.opacity(isDark ? 0.50 : 0.26), radius: 18, y: 9)
+        .shadow(color: Color.black.opacity(isDark ? 0.18 : 0.14), radius: 4, y: 1)
         .padding(.horizontal, 20)
     }
 
-    /// 导航上的字和图标：白天是墨，夜里是白。中间那条玻璃自己不变调，
-    /// 只有字和图标翻过来，所以两种主题下的层级关系是一致的。
+    /// 条子是深玻璃，字就只能是白的；亮着的那格翻成纸白 pill，字跟着翻回墨。
+    /// 两种主题走同一套 —— 灰底白条与白底黑条并排出现，才是层级乱的开始。
     private func navInk(_ on: Bool) -> Color {
-        if isDark { return on ? .white : Color.white.opacity(0.42) }
-        return on ? Color.yjInk : Color.yjInk.opacity(0.42)
+        on ? Color(red: 0.067, green: 0.071, blue: 0.078) : Color.white.opacity(0.62)
     }
 
     private func slot(glyph: NavGlyph.Kind, title: String, isOn: Bool,
@@ -663,20 +647,26 @@ private struct BottomNav: View {
             .foregroundColor(navInk(isOn))
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 44)
-            // 当前这一格得看得出来：给它一层薄薄的白光垫在底下，
-            // 不是加粗字也不是换颜色 —— 玻璃上只有光会变。
             .background {
                 if isOn {
+                    // 选中那格翻成纸白 pill —— 条子是深玻璃，只有一块实心的白能压住它。
+                    // 白面上再给三层：顶上一道镜面高光、一圈极细的亮边、一点落地影。
+                    // 少任何一层，它就退回到「贴了块白纸」。
                     Capsule(style: .continuous)
-                        .fill(LinearGradient(
-                            colors: isDark ? [Color.white.opacity(0.115), Color.white.opacity(0.035)]
-                                           : [Color.yjInk.opacity(0.055), Color.yjInk.opacity(0.018)],
-                            startPoint: .top, endPoint: .bottom))
-                        .overlay(
+                        .fill(Color(red: 0.953, green: 0.945, blue: 0.925))
+                        .overlay {
                             Capsule(style: .continuous)
-                                .strokeBorder(isDark ? Color.white.opacity(0.10) : Color.yjInk.opacity(0.05),
-                                              lineWidth: 0.8)
-                        )
+                                .fill(LinearGradient(
+                                    colors: [Color.white.opacity(0.72), Color.white.opacity(0.0)],
+                                    startPoint: .top, endPoint: .bottom))
+                        }
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(LinearGradient(
+                                    colors: [Color.white.opacity(0.85), Color.white.opacity(0.22)],
+                                    startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
+                        }
+                        .shadow(color: Color.black.opacity(0.22), radius: 5, y: 2)
                         .padding(.horizontal, 2)
                 }
             }
@@ -757,6 +747,96 @@ struct HomeView: View {
                     .overlay(RoundedRectangle(cornerRadius: YJRadius.card).stroke(Color.yjLine, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                .padding(.top, 12)
+            }
+
+            // 录到一半被系统收走：文件都在「录音」目录里，但 App 的段列表没了。
+            // 不说这一句，用户回来只看得到一个空首页，以为那通电话白录了。
+            if let draft = state.recordingDraft {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 9) {
+                        Circle().fill(Color.yjSeal).frame(width: 6, height: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("上次那通录音断了")
+                                .font(.system(size: 12))
+                                .foregroundColor(.yjInk)
+                            Text("已经存了 \(Segment.mmss(draft.savedSeconds)) · \(yjClockText(draft.pieces.last?.createdAt)) 断的")
+                                .font(.system(size: 11))
+                                .foregroundColor(.yjMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 8) {
+                        Button { state.makeEvidenceFromDraft() } label: {
+                            Text("就这份出材料")
+                                .font(.system(size: 12))
+                                .foregroundColor(.yjInk)
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .overlay(Capsule().stroke(Color.yjLine, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { state.resumeInterruptedRecording() } label: {
+                            Text("接着录")
+                                .font(.system(size: 12))
+                                .foregroundColor(.yjPaper)
+                                .padding(.horizontal, 16).padding(.vertical, 7)
+                                .background(Capsule().fill(Color.yjInk))
+                        }
+                        .buttonStyle(.plain)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.horizontal, 13).padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.yjCard)
+                .clipShape(RoundedRectangle(cornerRadius: YJRadius.card))
+                .overlay(RoundedRectangle(cornerRadius: YJRadius.card).stroke(Color.yjLine, lineWidth: 1))
+                .contextMenu {
+                    Button(role: .destructive) { state.dismissRecordingDraft() } label: {
+                        Text("忽略这条")
+                    }
+                }
+                .padding(.top, 12)
+            }
+
+            // 上一次那一通没跑完：不是报错，是被系统收走了（切后台、锁屏、被回收）。
+            // 这种时候界面上原本什么都没留下，用户第二天只记得自己导过一通电话，
+            // 却找不到它在哪。给他一行能点的，点一下从断的那一片接着传。
+            if let pend = state.pendingImport {
+                Button { state.resumePendingImport() } label: {
+                    HStack(spacing: 9) {
+                        Circle().fill(Color.yjSeal).frame(width: 6, height: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("上次那通没转完")
+                                .font(.system(size: 12))
+                                .foregroundColor(.yjInk)
+                            Text("\(pend.fileName) · 点这里接着传")
+                                .font(.system(size: 11))
+                                .foregroundColor(.yjMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                        Text("\u{2192}")
+                            .font(.system(size: 12))
+                            .foregroundColor(.yjMuted)
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.yjCard)
+                    .clipShape(RoundedRectangle(cornerRadius: YJRadius.card))
+                    .overlay(RoundedRectangle(cornerRadius: YJRadius.card).stroke(Color.yjLine, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // 「不用了」不摆在条上：两条小字挤在右边，一按就误撤。
+                // 长按才出忽略 —— 这条例外本来就该多一步。
+                .contextMenu {
+                    Button(role: .destructive) { state.dismissPendingImport() } label: {
+                        Text("忽略这条")
+                    }
+                }
                 .padding(.top, 12)
             }
 
@@ -5095,4 +5175,12 @@ struct SettingsSheet: View {
             }
         }
     }
+}
+
+/// 「10:42 断的」里的那个时刻。只到分钟，日期在这一条里没有意义。
+private func yjClockText(_ date: Date?) -> String {
+    guard let date else { return "刚才" }
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm"
+    return f.string(from: date)
 }

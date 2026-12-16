@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import CryptoKit
 
 // MARK: - 后端地址
 
@@ -301,12 +302,27 @@ struct RemoteTranscriber: Transcribing {
     private static let chunkThreshold = 24 * 1024 * 1024
     private static let chunkSize = 8 * 1024 * 1024
 
+    /// 分片上传到第几片了，给等待页用。
+    /// 一条两小时的录音要传八片、几十秒；这期间界面上如果只有一句「语音识别」，
+    /// 用户只能盯着一条不动的东西猜它死没死。`sent == -1` 表示片全部传完、转写开始。
+    /// 单例而不是实例上的属性：`transcriber` 每次按设置重建，挂实例上会丢。
+    @MainActor static var chunkProgress: ((Int, Int) -> Void)?
+
     func transcribe(fileName: String, storedName: String, scene: SceneKind, audioDuration: Double) async throws -> TranscriptResult {
         guard let audio = AudioImporter.fileURL(for: storedName) else { throw BackendError.noAudio }
         let data = try Data(contentsOf: audio)
-        let taskID = data.count <= Self.chunkThreshold
-            ? try await uploadWhole(data, filename: fileName, scene: scene)
-            : try await uploadChunked(data, filename: fileName, scene: scene, ledgerKey: storedName)
+        let taskID: String
+        if data.count <= Self.chunkThreshold {
+            taskID = try await uploadWhole(data, filename: fileName, scene: scene)
+        } else {
+            // 账本要按「同一份音频」认，不能按文件名认：storedName 带 8 位随机前缀，
+            // 同一份录音重新导入就换了名字，拿它当 key 等于每次从第 0 片重来，
+            // 前面那套断点续传白写。摘要在大文件上要算一两百毫秒，别压在调用方线程上。
+            let key = await Task.detached(priority: .utility) {
+                SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            }.value
+            taskID = try await uploadChunked(data, filename: fileName, scene: scene, ledgerKey: key)
+        }
         return try await poll(taskID: taskID, wait: Self.deadline(for: audioDuration))
     }
 
@@ -365,11 +381,17 @@ struct RemoteTranscriber: Transcribing {
 
             record.sent.append(index)
             UploadLedger.upsert(record, key: ledgerKey)
+            // 已经有几片在账上了，不能只报这一片 —— 断点续传时是从第 5 片接上的，
+            // 界面应该显示 5/8，而不是从 1 开始数。
+            await MainActor.run {
+                RemoteTranscriber.chunkProgress?(record.sent.count, parts)
+            }
         }
 
         do {
             let taskID = try await commitUpload(record.uploadId)
             UploadLedger.remove(key: ledgerKey)
+            await MainActor.run { RemoteTranscriber.chunkProgress?(-1, parts) }
             return taskID
         } catch {
             // 会话可能在服务端过期了。把账清掉，下次重新 init，别拿着废 id 死磕。
@@ -639,7 +661,9 @@ enum UploadLedger {
               let dict = try? JSONDecoder().decode([String: UploadRecord].self, from: data) else {
             return [:]
         }
-        return dict
+        // 老版本拿 storedName 当 key（`a1b2c3d4-通话.m4a`），那些条目永远命中不了，
+        // 留着只让文件越涨越大。摘要 key 一律是 64 位。读的时候顺手筛掉。
+        return dict.filter { $0.key.count == 64 }
     }
 
     static func save(_ dict: [String: UploadRecord]) {

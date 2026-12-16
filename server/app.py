@@ -406,7 +406,9 @@ async def transcribe_part(upload_id: str, index: int, request: Request):
     # 收什么号就存什么号，等于让调用方随意往这个目录里写字。
     # 越界的片子认下来也没用（commit 会按 0..<parts 对齐），只会留一堆垃圾文件。
     if index < 0 or (parts and index >= parts):
-        raise HTTPException(400, "分片号越界：这次一共 %d 片，要的是第 1…%d 片" % (parts, parts))
+        print("[part] 分片号越界 upload=%s index=%d parts=%d" % (upload_id, index, parts))
+        scope = ("这次一共 %d 片，编号 0 到 %d" % (parts, parts - 1)) if parts else "这次上传没报片数"
+        raise HTTPException(400, "分片号越界：%s，收到的是 %d" % (scope, index))
 
     body = await request.body()
     if len(body) == 0:
@@ -430,9 +432,10 @@ async def transcribe_commit(upload_id: str):
     expect = meta["parts"]
     if expect and sorted(meta["received"]) != list(range(expect)):
         missing = [i for i in range(expect) if i not in meta["received"]]
-        # 「缺分片：1,2」是给开发看的。用户要知道的是「还差几片、要不要重来」。
-        raise HTTPException(400, "还差 %d 片没传完（第 %s 片），重传一次就好"
-                            % (len(missing), "、".join(str(i + 1) for i in missing[:6])))
+        # 片号留给日志：接口是 0 起数的，写成「第 2 片」再让用户去数，
+        # 只会多一层误会。用户要知道的只有一件事 —— 重传一次。
+        print("[commit] 缺片 upload=%s missing=%s parts=%d" % (upload_id, missing, expect))
+        raise HTTPException(400, "还差 %d 片没传完，重传一次就好" % len(missing))
 
     task_id = _new_task(meta["scene"], meta.get("asr_mode") or "auto")
     src_dir = UPLOADS / upload_id

@@ -114,6 +114,10 @@ final class RecordingManager: NSObject, ObservableObject {
 
     /// 已经落盘的段。被打断后再接着录，段数会累加；收尾时合成一条。
     private var pieces: [ImportedAudio] = []
+    /// 这一轮录音选的是哪个场景。只给草稿用 —— 草稿恢复时得知道拿哪套规则出材料。
+    var sceneKind: SceneKind = .salary
+    /// 草稿的起点。续录时不重置，材料上「什么时候开始录的」才对得上。
+    private var draftStartedAt: Date = Date()
     /// 每处中断：在整条记录的第几秒断的、断了多久。材料上要写清楚。
     private var marks: [(at: Double, gap: Double)] = []
     private var lastStopDate: Date?
@@ -223,7 +227,50 @@ final class RecordingManager: NSObject, ObservableObject {
         guard !isRecording, pieces.isEmpty else { return }
         cancelAutoResume()
         autoResumeCount = 0
+        draftStartedAt = Date()
         Task { await begin() }
+    }
+
+    /// 收一段就记一次草稿。段本身已经写进「录音」目录了，这里记的是
+    /// 「哪几段、什么时候开始、哪个场景」—— 恢复时凭它把这一通接起来。
+    private func saveDraft() {
+        guard !pieces.isEmpty else { return }
+        RecordingDraftStore.save(RecordingDraft(
+            pieces: pieces.map {
+                RecordingDraft.Piece(fileName: $0.fileName,
+                                     storedName: $0.localURL.lastPathComponent,
+                                     duration: $0.duration,
+                                     byteSize: $0.byteSize,
+                                     sha256: $0.sha256,
+                                     createdAt: $0.createdAt)
+            },
+            scene: sceneKind,
+            startedAt: draftStartedAt,
+            note: lastInterruptionNote
+        ))
+    }
+
+    /// 把内存里压着的几段放掉，文件一个不删。
+    /// 用户说「不用了」时走这里：磁盘上的 m4a 是他真录下来的东西，删了就真没了。
+    func releasePiecesKeepingFiles() {
+        cancelAutoResume()
+        pieces = []
+        marks = []
+        lastStopDate = nil
+        lastInterruptionNote = nil
+        interrupted = false
+    }
+
+    /// 从草稿恢复。只把数据塞回来，不开麦克风 —— 接着录还是就此出材料，
+    /// 由用户在首页自己选，不替他决定。
+    func restore(pieces restored: [ImportedAudio], scene: SceneKind, startedAt: Date, note: String?) {
+        guard !isRecording, pieces.isEmpty else { return }
+        pieces = restored
+        sceneKind = scene
+        draftStartedAt = startedAt
+        lastStopDate = restored.last?.createdAt
+        lastInterruptionNote = note
+        interrupted = true
     }
 
     private func cancelAutoResume() {
@@ -386,6 +433,9 @@ final class RecordingManager: NSObject, ObservableObject {
             createdAt: Date()
         )
         pieces.append(piece)
+        // 每收一段就落一次盘。少了这一步，App 被系统收走之后这几段就成了
+        // 磁盘上的孤儿：文件还在「文件」里，App 里却查无此录。
+        saveDraft()
         elapsed = 0
         meter = 0
         return piece
@@ -418,6 +468,7 @@ final class RecordingManager: NSObject, ObservableObject {
         if pieces.count == 1 {
             let only = pieces[0]
             pieces = []
+            RecordingDraftStore.clear()
             marks = []
             lastStopDate = nil
             return only
@@ -427,6 +478,7 @@ final class RecordingManager: NSObject, ObservableObject {
         let first = pieces[0]
         guard let merged = await Self.merge(urls) else {
             pieces = []
+            RecordingDraftStore.clear()
             marks = []
             lastStopDate = nil
             return first
@@ -447,6 +499,7 @@ final class RecordingManager: NSObject, ObservableObject {
             createdAt: first.createdAt
         )
         pieces = []
+        RecordingDraftStore.clear()
         marks = []
         lastStopDate = nil
         return out
@@ -474,6 +527,7 @@ final class RecordingManager: NSObject, ObservableObject {
             try? FileManager.default.removeItem(at: piece.localURL)
         }
         pieces = []
+        RecordingDraftStore.clear()
         marks = []
         targetURL = nil
         lastStopDate = nil
