@@ -451,7 +451,7 @@ struct RootView: View {
                     // 等它落下去再推，用户看到的是一次连贯的「卡片 → 设置」。
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                         state.showSettings = true
-                        state.openLockSetup = true
+                        state.lockSetupPresented = true
                     }
                 },
                 onSkip: {
@@ -5146,7 +5146,7 @@ struct SettingsSheet: View {
     @State private var lockOn = AppLock.isEnabled
     @State private var lockAfter = AppLock.afterSeconds
     @State private var faceOn = AppLock.faceIDEnabled
-    @State private var showPasscodeSetup = false
+
     @State private var showUnlockToDisable = false
 
     /// 「这条道花不花钱」这半句。
@@ -5185,7 +5185,7 @@ struct SettingsSheet: View {
                                     AppLock.isEnabled = true
                                     lockOn = true
                                 } else {
-                                    showPasscodeSetup = true
+                                    state.lockSetupPresented = true
                                 }
                             } else {
                                 showUnlockToDisable = true
@@ -5198,7 +5198,7 @@ struct SettingsSheet: View {
 
                     if lockOn {
                         Button {
-                            showPasscodeSetup = true
+                            state.lockSetupPresented = true
                         } label: {
                             HStack {
                                 Text("6 位数字")
@@ -5531,15 +5531,6 @@ struct SettingsSheet: View {
             // 截图分支专用：设置页一出现就把这一页推上去
             .onAppear {
                 if state.openPrivacy { showPrivacy = true }
-                // 首页那张卡点「设 6 位数字」过来：直接把设码页推上去，
-                // 不让人自己在设置里再找一遍「哪一项是设码」。
-                if state.openLockSetup {
-                    state.openLockSetup = false
-                    // 设置页自己还在进场，这会儿立 fullScreenCover 会被吞掉。
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        showPasscodeSetup = true
-                    }
-                }
                 lockOn = AppLock.isEnabled
             }
             .navigationDestination(isPresented: $showPrivacy) {
@@ -5568,19 +5559,25 @@ struct SettingsSheet: View {
         .tint(.yjInk)
         // 进来就问一句服务端「识别要不要花钱」。问不到就写「未确认」，不猜。
         .task { await state.refreshServerCost() }
-        // 设码：取消就保持原样（开关弹回关），设完才算真正开启。
-        // 原来是 sheet 里再套 fullScreenCover —— iOS 对这种嵌套不保证，实测截十次有一次
-        // 什么都不弹。设置页本身就在 NavigationStack 里，推一页进去既稳又符合「往里走」。
-        .navigationDestination(isPresented: $showPasscodeSetup) {
+        // 设码页：在设置页自己的导航栈里推一页。
+        //
+        // 之前挂了两种写法都不出：一是 sheet 里套 fullScreenCover，二是 onAppear 里延迟
+        // 几百毫秒再写 @State —— 后者捕获的是 View 副本，视图一重绘写入就丢了。
+        // 现在 isPresented 直接绑 AppState 上的标志，类引用，重建也不会丢；
+        // 也不用延迟，开关是状态驱动的，栈一就绪就推。
+        .navigationDestination(isPresented: Binding(
+            get: { state.lockSetupPresented },
+            set: { state.lockSetupPresented = $0 }
+        )) {
             PasscodeSetupView(
                 onCancel: {
-                    showPasscodeSetup = false
+                    state.lockSetupPresented = false
                     lockOn = AppLock.isEnabled
                 },
                 onDone: {
-                    showPasscodeSetup = false
+                    state.lockSetupPresented = false
                     AppLock.isEnabled = true
-                    AppLock.tipDismissed = true   // 已经开了，那条提示没意义了
+                    AppLock.tipDismissed = true
                     lockOn = true
                     lockAfter = AppLock.afterSeconds
                     faceOn = AppLock.faceIDEnabled

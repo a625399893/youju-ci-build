@@ -186,14 +186,16 @@ final class AppState: ObservableObject {
     /// 正常打开永远是 false，用户碰不到。
     @Published var openPrivacy = false
 
-    /// 首页那张「要加一道锁吗」点「设 6 位数字」时置真：
-    /// 设置页打开后直接把设码页推上去，不让人自己再去组里找一遍。
-    @Published var openLockSetup = false
 
     /// 截图专用：`-YJShot delivery` 时在这里放一个整理好的交付包，
     /// 证据页看到它就弹面板。走 onAppear 不可靠 —— 那种写法要求视图是头一回出现，
     /// 而 SwiftUI 完全可能在切页之前就把它建过一次。
     @Published var shotPackage: DeliveryPackage?
+
+    /// 设码页由根层弹，不从设置页里再套一层。
+    /// 原先挂在设置页的 onAppear 里、延迟几百毫秒再立 cover —— 那个闭包捕获的是 View 副本，
+    /// 视图一重绘 @State 就丢了，实测十次有两三次什么都不弹。走 AppState 就不受重建影响。
+    @Published var lockSetupPresented = false
 
     /// 引导从第几页开始。只有截图分支会设成 1 或 2，正常打开恒为 0。
     @Published var introStartPage = 0
@@ -1026,11 +1028,11 @@ final class AppState: ObservableObject {
             step = .home
             showSettings = true
         case "lock":
-            // 设 6 位码那一页，只有点开「应用锁」开关才推上来。不单开一条，
-            // 这一页在出包验收里永远是空白 —— 而它恰恰是新增功能的主屏。
+            // 设 6 位码那一页：开设置页，标志立着，设置页一出现就推进去。
+            // 和人在设置里点「应用锁」走的是同一条路，截出来的才是真界面。
             step = .home
             showSettings = true
-            openLockSetup = true
+            lockSetupPresented = true
         default:           step = .home
         }
         // 截图黑屏查过一轮：要么 step 被谁拉回首页，要么入场动画没跑完。
