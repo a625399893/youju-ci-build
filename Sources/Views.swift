@@ -3974,6 +3974,13 @@ struct EvidenceView: View {
         .onAppear {
             guard !sheetIn else { return }
             sheetIn = true
+            // 交付面板平时要点「证据包」那一行才出来。截图循环需要一个能进验收图的画面，
+            // 否则「先看清几份再发」这件事只有开发者自己知道。
+            if AppState.isShot,
+               ProcessInfo.processInfo.arguments.contains("delivery"),
+               let d = state.doc {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { self.exportBundle(d) }
+            }
         }
         .alert("存到相册", isPresented: Binding(
             get: { albumTip != nil },

@@ -1000,6 +1000,10 @@ final class AppState: ObservableObject {
             if let k = doc?.facts.first?.key { stampedKeys = [k] }
             step = .facts
         case "evidence":   step = .evidence
+        case "delivery":
+            // 证据页上那张交付面板：靠 EvidenceView 自己在 onAppear 里弹出，
+            // 这里只负责把页面落到证据页。
+            step = .evidence
         case "privacy":
             // 隐私政策在设置页里再往下一层，截图得两条一起铺，否则这一页没人见过
             step = .home
@@ -1010,6 +1014,12 @@ final class AppState: ObservableObject {
             // 永远没人见过它长什么样
             step = .home
             showSettings = true
+        case "lock":
+            // 设 6 位码那一页，只有点开「应用锁」开关才推上来。不单开一条，
+            // 这一页在出包验收里永远是空白 —— 而它恰恰是新增功能的主屏。
+            step = .home
+            showSettings = true
+            openLockSetup = true
         default:           step = .home
         }
         // 截图黑屏查过一轮：要么 step 被谁拉回首页，要么入场动画没跑完。
