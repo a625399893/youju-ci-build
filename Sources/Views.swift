@@ -552,8 +552,9 @@ private struct BottomNav: View {
         HStack(spacing: 0) {
             slot(glyph: .mic, title: "录音", isOn: active == .record, action: onRecord)
 
-            // 导入是这一条里的主动作，但它不靠底板叫嚷：
-            // 跟左右两格同一基线、同一号图标，只把颜色给满。
+            // 导入和左右两格完全平等：同一基线、同一号图标、同一个未选中色。
+            // 它曾经「把颜色给满」，那是白条子时代的写法 —— 条子翻深之后，
+            // 满色等于看不见。
             Button(action: onImport) {
                 VStack(spacing: 3.5) {
                     NavGlyph(kind: .tray)
@@ -562,7 +563,9 @@ private struct BottomNav: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .tracking(0.5)
                 }
-                .foregroundColor(navInk(true))
+                // 这里是未选中格，得跟左右两格一个色。之前写死成 navInk(true)，
+                // 那是「选中态」的墨色 —— 条子一翻深，这格就被涂没了。
+                .foregroundColor(navInk(false))
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -631,7 +634,7 @@ private struct BottomNav: View {
     /// 条子是深玻璃，字就只能是白的；亮着的那格翻成纸白 pill，字跟着翻回墨。
     /// 两种主题走同一套 —— 灰底白条与白底黑条并排出现，才是层级乱的开始。
     private func navInk(_ on: Bool) -> Color {
-        on ? Color(red: 0.067, green: 0.071, blue: 0.078) : Color.white.opacity(0.62)
+        on ? Color(red: 0.067, green: 0.071, blue: 0.078) : Color.white.opacity(0.74)
     }
 
     private func slot(glyph: NavGlyph.Kind, title: String, isOn: Bool,
