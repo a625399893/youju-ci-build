@@ -588,7 +588,7 @@ struct PasscodeSetupView: View {
                     }
                 }
                 HStack(spacing: 12) {
-                    padGhost("")
+                    padGhost("") {}
                         .disabled(true)
                     padKey("0") { tap("0") }
                     padGhost("删除") { drop() }
