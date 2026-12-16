@@ -462,7 +462,7 @@ struct LockView: View {
                 .frame(height: 58)
                 .background(
                     RoundedRectangle(cornerRadius: 13)
-                        .fill(Color.white.opacity(0.78))
+                        .fill(Color.yjCard)
                         .overlay(
                             RoundedRectangle(cornerRadius: 13)
                                 .stroke(Color.yjInk.opacity(0.07), lineWidth: 1)
@@ -658,7 +658,7 @@ struct PasscodeSetupView: View {
                 let filled = i < code.count
                 let current = i == code.count
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.white.opacity(0.7))
+                    .fill(Color.yjCard)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(current ? Color.yjSeal : Color.yjInk.opacity(0.15), lineWidth: 1)
@@ -690,7 +690,7 @@ struct PasscodeSetupView: View {
                 .frame(height: 58)
                 .background(
                     RoundedRectangle(cornerRadius: 13)
-                        .fill(Color.white.opacity(0.78))
+                        .fill(Color.yjCard)
                         .overlay(
                             RoundedRectangle(cornerRadius: 13)
                                 .stroke(Color.yjInk.opacity(0.07), lineWidth: 1)
@@ -874,7 +874,7 @@ struct LockTipBar: View {
         .padding(.trailing, 8)
         .background(
             RoundedRectangle(cornerRadius: 13)
-                .fill(Color.white.opacity(0.86))
+                .fill(Color.yjCard)
                 .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.yjInk.opacity(0.09), lineWidth: 1))
         )
         .padding(.horizontal, 20)
@@ -979,7 +979,7 @@ struct PasscodeCheckView: View {
                 .frame(height: 56)
                 .background(
                     RoundedRectangle(cornerRadius: 13)
-                        .fill(Color.white.opacity(0.78))
+                        .fill(Color.yjCard)
                         .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.yjInk.opacity(0.07), lineWidth: 1))
                 )
         }
