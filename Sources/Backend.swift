@@ -316,7 +316,10 @@ struct RemoteTranscriber: Transcribing {
     /// 所以一条 10 分钟的录音在离线通道要跑十几分钟，拿固定 5 分钟去卡，
     /// 只会把「正在跑」误判成「失败了」。给到 2.6 倍 + 60 秒，长录音也够。
     static func deadline(for audioDuration: Double) -> TimeInterval {
-        min(2400, max(300, 60 + audioDuration * 2.6))
+        // 封顶原来是 2400 秒（40 分钟）：云端按时长的 0.35 倍跑，
+        // 一条 2 小时的录音正好要 42 分钟 —— 客户端会在服务端刚跑完时放弃，
+        // 用户看到「超时」，其实稿子已经出来了。上限抬到 60 分钟。
+        min(3600, max(300, 60 + audioDuration * 2.6))
     }
 
     /// 一小时以上的通话整段传容易断，所以超过 24MB 走分片，并把进度记账：
@@ -345,8 +348,20 @@ struct RemoteTranscriber: Transcribing {
             // 用户只看到一屏 JSON。跳过它，缺的那片交给 commit 去说。
             guard !chunk.isEmpty else { continue }
 
-            try await putPart(uploadId: record.uploadId, index: index,
-                              chunk: chunk, lower: lower, total: data.count)
+            do {
+                try await putPart(uploadId: record.uploadId, index: index,
+                                  chunk: chunk, lower: lower, total: data.count)
+            } catch BackendError.http(let code, _) where code == 404 {
+                // 服务端把 upload_id 弄丢了（进程重启、会话过期、换了一台机器）。
+                // 这不是用户的问题，账本清掉、当场重开一次，别让他为服务端重启买单。
+                UploadLedger.remove(key: ledgerKey)
+                let fresh = try await initUpload(filename: filename, size: data.count,
+                                                 parts: parts, scene: scene)
+                UploadLedger.upsert(fresh, key: ledgerKey)
+                record = fresh
+                try await putPart(uploadId: fresh.uploadId, index: index,
+                                  chunk: chunk, lower: lower, total: data.count)
+            }
 
             record.sent.append(index)
             UploadLedger.upsert(record, key: ledgerKey)

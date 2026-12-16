@@ -16,7 +16,9 @@ from fastapi import HTTPException, Request
 LOOPBACKS = {"127.0.0.1", "::1", "localhost", "testclient"}
 
 # 每 IP 每分钟的上传发起次数；读接口不设限
-UPLOAD_LIMIT = int(os.environ.get("YJ_UPLOAD_PER_MIN", "6"))
+# 一次导入最少要两次（init + commit），分了片还是两次 —— 但用户失败后是会连着点重试的。
+# 6 次/分钟意味着「试到第三回就被关在门外」，而这时他正好最需要它成功。
+UPLOAD_LIMIT = int(os.environ.get("YJ_UPLOAD_PER_MIN", "30"))
 WINDOW = 60.0
 
 _hits = defaultdict(list)

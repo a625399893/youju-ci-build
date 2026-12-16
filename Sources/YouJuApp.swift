@@ -257,7 +257,7 @@ final class AppState: ObservableObject {
         } else if raw.contains("404") {
             human = "服务端找不到这个任务，多半已经过期。重新导入一次就好。"
         } else if raw.contains("413") {
-            human = "文件超过 24MB。大文件应该自动分片，这次没走成，重试一次。"
+            human = "服务端说这一片太大了。多半是分片没切开，重试一次；还不行把这个文件发我。"
         } else if raw.contains("429") {
             human = "请求太密集，被服务端限流了。等一分钟再试。"
         } else if raw.contains("人声") || raw.contains("0 句") {

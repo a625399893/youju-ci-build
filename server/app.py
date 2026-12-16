@@ -92,7 +92,9 @@ def _purge_old_jobs():
     不配就是不清 —— 本机联调要能翻旧任务。
     公网服务器配成 24：逐字稿和事实过一天就没了，服务器只当"算过一遍"。
     """
-    hours = float(os.environ.get("YJ_JOB_TTL_HOURS", "0") or 0)
+    # 默认 0 意味着「永远不清理」：job json 和失败留下的分片目录只增不减，
+    # 一台跑几个月的小机器就是这么被撑爆的。72 小时够用户回头查，也不至于堆成山。
+    hours = float(os.environ.get("YJ_JOB_TTL_HOURS", "72") or 0)
     if hours <= 0:
         return
     cutoff = time.time() - hours * 3600
@@ -226,6 +228,28 @@ def _transcribe(audio_path, mode="auto"):
     return _run_fixture()
 
 
+def _human_error(exc: Exception) -> str:
+    """把异常翻成一句用户能看懂的话。
+
+    原来直接把 str(exc) 塞给客户端，真机上出现过一整段
+    `ASR 命令失败：...File "av/container/core.p...` 的 Python 调用栈，
+    用户看到的是「我的文件怎么了」，不是一个库的内部路径。
+    """
+    text = str(exc)
+    low = text.lower()
+    if "0 句" in text:
+        return "这段音频里没有可用的人声。确认录音没静音，或者换一个文件试试。"
+    if ("av.container" in low or "invalid data" in low or "moov" in low
+            or "could not open" in low or "decoder" in low):
+        return "这个文件解不开：可能不是完整的音频，或者格式不支持。"
+    if ("asr" in low or "whisper" in low or "sensevoice" in low
+            or "mediakit" in low or "no such file" in low):
+        return "识别引擎这次没跑起来，重试一次；再失败就是服务端的问题。"
+    if "timeout" in low or "超时" in text:
+        return "识别超时了，音频可能太长，或者服务端正忙。"
+    return text[:160]
+
+
 async def _process(task_id, audio_path):
     job = TASKS[task_id]
     job["status"] = "running"
@@ -273,7 +297,7 @@ async def _process(task_id, audio_path):
         job["status"] = "done"
     except Exception as exc:                     # 任何异常都要落成 failed，别让客户端干等
         job["status"] = "failed"
-        job["error"] = str(exc)[:300]
+        job["error"] = _human_error(exc)
     finally:
         _save_job(task_id)
         try:
@@ -378,9 +402,15 @@ async def transcribe_part(upload_id: str, index: int, request: Request):
     if meta is None:
         raise HTTPException(404, "upload_id 不存在或已提交")
 
+    parts = int(meta.get("parts") or 0)
+    # 收什么号就存什么号，等于让调用方随意往这个目录里写字。
+    # 越界的片子认下来也没用（commit 会按 0..<parts 对齐），只会留一堆垃圾文件。
+    if index < 0 or (parts and index >= parts):
+        raise HTTPException(400, "分片号越界：这次一共 %d 片，要的是第 1…%d 片" % (parts, parts))
+
     body = await request.body()
     if len(body) == 0:
-        raise HTTPException(400, "空分片")
+        raise HTTPException(400, "这一片是空的（0 字节），重传一次")
     if len(body) > PART_LIMIT:
         raise HTTPException(413, "单片超过 12MB")
 
@@ -400,7 +430,9 @@ async def transcribe_commit(upload_id: str):
     expect = meta["parts"]
     if expect and sorted(meta["received"]) != list(range(expect)):
         missing = [i for i in range(expect) if i not in meta["received"]]
-        raise HTTPException(400, "缺分片：%s" % ",".join(map(str, missing[:20])))
+        # 「缺分片：1,2」是给开发看的。用户要知道的是「还差几片、要不要重来」。
+        raise HTTPException(400, "还差 %d 片没传完（第 %s 片），重传一次就好"
+                            % (len(missing), "、".join(str(i + 1) for i in missing[:6])))
 
     task_id = _new_task(meta["scene"], meta.get("asr_mode") or "auto")
     src_dir = UPLOADS / upload_id
@@ -421,7 +453,8 @@ async def transcribe_commit(upload_id: str):
     if meta["size"] and got != meta["size"]:
         shutil.rmtree(dest_dir, ignore_errors=True)
         TASKS.pop(task_id, None)
-        raise HTTPException(400, "拼接后大小不符：%d != %d" % (got, meta["size"]))
+        raise HTTPException(400, "传上去的 %d 片拼起来只有 %d 字节，和这份录音声称的 %d 字节对不上，重传一次"
+                            % (len(meta["received"]), got, meta["size"]))
 
     asyncio.create_task(_process(task_id, dest))
     return {"task_id": task_id}
