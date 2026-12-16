@@ -929,6 +929,11 @@ struct PasscodeCheckView: View {
                     .foregroundColor(hint == nil ? Color.yjMuted : Color.yjSeal)
                     .padding(.top, 8)
 
+                // 这一页内容比设码页还少，空白必须挑一边。之前留在六点与键盘之间，
+                // 视线走到一半就断了；现在和设码页同一个节奏：空白在标题下面，
+                // 六点贴着键盘，从上到下一条线落到底。
+                Spacer(minLength: 28)
+
                 HStack(spacing: 19) {
                     ForEach(0..<dotCount, id: \.self) { i in
                         let on = i < code.count
@@ -938,9 +943,8 @@ struct PasscodeCheckView: View {
                             .frame(width: 13, height: 13)
                     }
                 }
-                .padding(.top, 34)
 
-                Spacer(minLength: 20)
+                Spacer().frame(height: 34)
 
                 VStack(spacing: 12) {
                     ForEach(0..<3, id: \.self) { row in
@@ -963,7 +967,9 @@ struct PasscodeCheckView: View {
             }
             .background(Color.yjPaper.ignoresSafeArea())
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                // 右侧。放 cancellationAction 会和系统返回键（「设置」）挤在左边，
+                // 三个字并成一排「设置 取消」，谁也认不出哪个是哪个。
+                ToolbarItem(placement: .primaryAction) {
                     Button("取消") { onCancel() }
                 }
             }
