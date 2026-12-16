@@ -6,7 +6,7 @@ import Combine
 /// 为什么要有它：侧载装错包是真实发生过的 —— 界面一切照旧，只有提示语是旧的，
 /// 谁也没法当场分辨装的是哪一版，只能靠猜。设置页把这一行露出来，一眼对得上。
 enum BuildInfo {
-    static let tag = "v121.8"
+    static let tag = "v121.9"
 }
 import Foundation
 import Combine

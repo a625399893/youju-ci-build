@@ -5526,6 +5526,15 @@ struct SettingsSheet: View {
             .onAppear {
                 if state.openPrivacy { showPrivacy = true }
                 lockOn = AppLock.isEnabled
+                // 截图入口是「先把设置页立起来，同时把标志置 true」。
+                // 那样栈第一次求值时它就已经是 true 了，栈不把「一开始就 true」当成一次推入，
+                // 所以设码页一直不出现。先落回 false，隔一帧再推，跟手动点开关走同一条路。
+                if state.lockSetupPresented {
+                    state.lockSetupPresented = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        state.lockSetupPresented = true
+                    }
+                }
             }
             .navigationDestination(isPresented: $showPrivacy) {
                 PrivacyPolicyView()
