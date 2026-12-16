@@ -237,13 +237,13 @@ struct RootView: View {
                     LinearGradient(
                         stops: [
                             .init(color: Color.yjPaper.opacity(0.00), location: 0.00),
-                            .init(color: Color.yjPaper.opacity(0.62), location: 0.42),
-                            .init(color: Color.yjPaper.opacity(0.94), location: 0.72),
-                            .init(color: Color.yjPaper, location: 1.00)
+                            .init(color: Color.yjPaper.opacity(0.55), location: 0.34),
+                            .init(color: Color.yjPaper.opacity(0.92), location: 0.64),
+                            .init(color: Color.yjPaper, location: 0.92)
                         ],
                         startPoint: .top, endPoint: .bottom
                     )
-                    .frame(height: 148)
+                    .frame(height: 186)
                     // 往下多铺一截，盖住 home indicator 那条安全区，
                     // 否则导航下缘会露出一条硬边。
                     .offset(y: 34)
@@ -623,8 +623,8 @@ private struct BottomNav: View {
                 .padding(1)
         }
         // 落地影收近、压重：贴着底边才是「悬着」，散开就成了「雾」。
-        .shadow(color: Color.black.opacity(isDark ? 0.50 : 0.26), radius: 18, y: 9)
-        .shadow(color: Color.black.opacity(isDark ? 0.18 : 0.14), radius: 4, y: 1)
+        .shadow(color: Color.black.opacity(isDark ? 0.44 : 0.16), radius: 16, y: 8)
+        .shadow(color: Color.black.opacity(isDark ? 0.14 : 0.08), radius: 3, y: 1)
         .padding(.horizontal, 20)
     }
 
@@ -657,7 +657,7 @@ private struct BottomNav: View {
                         .overlay {
                             Capsule(style: .continuous)
                                 .fill(LinearGradient(
-                                    colors: [Color.white.opacity(0.72), Color.white.opacity(0.0)],
+                                    colors: [Color.white.opacity(0.40), Color.white.opacity(0.0)],
                                     startPoint: .top, endPoint: .bottom))
                         }
                         .overlay {
@@ -1525,13 +1525,29 @@ var body: some View {
         // 这一页也要露出同一条导航：人站在「证据」上，那格就应该亮着。
         // 录音那格先关掉这一页再去开录 —— 不关，sheet 会把录音页盖在下面。
         .overlay(alignment: .bottom) {
-            BottomNav(
-                active: .evidence,
-                onRecord: { dismiss(); state.startRecording() },
-                onImport: { dismiss(); state.showHomePicker = true },
-                onEvidence: {}
-            )
-            .padding(.bottom, 2)
+            ZStack(alignment: .bottom) {
+                // 首页那套渐隐这里也得有：列表滚到底，最后一行不能被条子直接压住。
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.yjPaper.opacity(0.00), location: 0.00),
+                        .init(color: Color.yjPaper.opacity(0.55), location: 0.34),
+                        .init(color: Color.yjPaper.opacity(0.92), location: 0.64),
+                        .init(color: Color.yjPaper, location: 0.92)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 172)
+                .offset(y: 24)
+                .allowsHitTesting(false)
+
+                BottomNav(
+                    active: .evidence,
+                    onRecord: { dismiss(); state.startRecording() },
+                    onImport: { dismiss(); state.showHomePicker = true },
+                    onEvidence: {}
+                )
+                .padding(.bottom, 2)
+            }
         }
         .confirmationDialog("换个看法", isPresented: $showingSort, titleVisibility: .visible) {
             ForEach(SceneKind.allCases) { k in
