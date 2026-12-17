@@ -53,8 +53,10 @@ enum LocalSpeech {
 
     /// 这台手机现在实际会用哪一档。都不能用就是 nil。
     static var kind: LocalEngineKind? {
-        if #available(iOS 26.0, *) {
-            if AnalyzerTranscriber.isUsable { return .analyzer }
+        // 系统模型够不够得着要问 async 接口，这里只能按「系统版本 + 有没有授权」粗判；
+        // 真有 iOS 26 却没有中文模型的情况，转写那一刻在 AnalyzerTranscriber 里往回退。
+        if #available(iOS 26.0, *), SFSpeechRecognizer.authorizationStatus() == .authorized {
+            return .analyzer
         }
         if WhisperModel.isReady { return .whisper }
         if OnDeviceTranscriber.isUsable { return .legacy }
@@ -250,16 +252,23 @@ struct AnalyzerTranscriber: Transcribing {
 
     var waitFactor: Double { LocalEngineKind.analyzer.waitFactor }
 
-    /// 只问「系统认不认中文」。语言包是否已下载不在这里判 ——
-    /// 那个要联网下，判成 false 会让一台好手机一直算「不能用」。
-    static var isUsable: Bool {
-        SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "zh-CN")) != nil
-    }
-
     func transcribe(fileName: String, storedName: String, scene: SceneKind, audioDuration: Double) async throws -> TranscriptResult {
         guard let audio = AudioImporter.fileURL(for: storedName) else { throw BackendError.noAudio }
-        guard let locale = SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "zh-CN")) else {
-            throw BackendError.server("这台设备的系统识别还没有中文模型。改成内置 Whisper 或服务器再跑一次。")
+
+        // 有 iOS 26 的 API，不等于这台机器的系统里装了中文模型。
+        // 这时候不报错了事，往下退一档：内置 Whisper → 老识别器。
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "zh-CN")) else {
+            if WhisperModel.isReady {
+                return try await WhisperTranscriber().transcribe(
+                    fileName: fileName, storedName: storedName, scene: scene, audioDuration: audioDuration
+                )
+            }
+            if OnDeviceTranscriber.isUsable {
+                return try await OnDeviceTranscriber().transcribe(
+                    fileName: fileName, storedName: storedName, scene: scene, audioDuration: audioDuration
+                )
+            }
+            throw BackendError.server("这台设备的系统识别还没有中文模型，内置 Whisper 也没下。去设置页下一个，或者改成走服务器。")
         }
 
         if let db = OnDeviceTranscriber.peakDecibels(audio), db < -45 {
@@ -273,9 +282,7 @@ struct AnalyzerTranscriber: Transcribing {
             try await installation.downloadAndInstall()
         }
 
-        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let (input, builder) = AsyncStream.makeStream(of: AnalyzerInput.self)
 
         // 结果流和喂音频必须同时跑：先喂完再收，长录音会把整段缓存在内存里。
         let collector = Task { () throws -> [Segment] in
@@ -300,26 +307,20 @@ struct AnalyzerTranscriber: Transcribing {
             return out
         }
 
-        let feeding = Task {
-            let file = try AVAudioFile(forReading: audio)
-            let converter = AnalyzerInputConverter(analyzerFormat: format)
-            let chunk: AVAudioFrameCount = 16384
-            while file.framePosition < file.length {
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk) else { break }
-                try file.read(into: buffer)
-                if buffer.frameLength == 0 { break }
-                for item in try converter.convert(buffer, at: nil) { builder.yield(item) }
+        // 直接把音频文件交给分析器：框架自己按需要的格式读，不用我们手工重采样。
+        // 解析和收结果必须并行 —— 串行的话，结果流要等解析结束才开始放，长录音会一直空等。
+        let file = try AVAudioFile(forReading: audio)
+        do {
+            let last = try await analyzer.analyzeSequence(from: file)
+            if let last {
+                try await analyzer.finalizeAndFinish(through: last)
+            } else {
+                await analyzer.cancelAndFinishNow()
             }
-            for item in try converter.flush() { builder.yield(item) }
-            builder.finish()
-        }
-
-        _ = try await feeding.value
-        let last = try await analyzer.analyzeSequence(input)
-        if let last {
-            try await analyzer.finalizeAndFinish(through: last)
-        } else {
+        } catch {
             await analyzer.cancelAndFinishNow()
+            _ = try? await collector.value
+            throw error
         }
 
         let segments = try await collector.value
