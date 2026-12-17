@@ -50,6 +50,44 @@ extension Color {
     static let yjInkDeep  = yjDyn("060504", "0B0D0F")
 }
 
+/// 夜间黑卡：近黑底 + 顶部径向光晕 + 底部反光。
+/// 照那套参考（近黑打底、卡顶一层同色系光、1px 白 6–9% 描边）撑层次，
+/// 光换成有据的朱红 —— 和「开始录音」那颗钮同源，红在卡里连成一片，
+/// 而不是凭空多出一块亮。顶光压到 18%，再高就把红钮的焦点抢走了。
+/// 浅色下退回原来那块近黑纯色：白天这张卡本来就是墨，不需要自体发光。
+private struct NightCardBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    /// 顶光强度。首页与历史页同一档，改一处两处一起动。
+    var glow: Double = 0.18
+
+    var body: some View {
+        ZStack {
+            if scheme == .dark {
+                // 底：上 #191516 下 #0A0A0B，一层薄薄的暖黑，不是灰蓝。
+                LinearGradient(
+                    colors: [Color(UIColor(yjHex: "191516")), Color(UIColor(yjHex: "0A0A0B"))],
+                    startPoint: .top, endPoint: .bottom)
+
+                // 顶光：椭圆中心压在上边缘外面，铺进卡里只让上半截亮起来，
+                // 边界落在卡内看不见的地方，不会露出一圈硬的渐变边。
+                EllipticalGradient(
+                    colors: [Color(UIColor(yjHex: "D93A57")).opacity(glow), Color(UIColor(yjHex: "D93A57")).opacity(0)],
+                    center: UnitPoint(x: 0.5, y: -0.12),
+                    startRadiusFraction: 0,
+                    endRadiusFraction: 0.98)
+
+                // 底部 7% 反光：纸上抬起来的那条边。
+                LinearGradient(
+                    colors: [Color.white.opacity(0), Color.white.opacity(0.07)],
+                    startPoint: UnitPoint(x: 0.5, y: 0.74),
+                    endPoint: .bottom)
+            } else {
+                Color(UIColor(yjHex: "060504"))
+            }
+        }
+    }
+}
+
 // MARK: - 数字
 
 /// 数字分两套，因为它们在这份产品里干的是两件事。
@@ -646,14 +684,26 @@ private struct NavGlyphShape: Shape {
             p.addLine(to: pt(16.6, 17.4))
             p.addLine(to: pt(16.6, 14.2))
         case .box:
-            // 盒身、顶盖、提手：一眼是「一柜子材料」，不是一个文件
-            p.addRoundedRect(in: CGRect(x: rect.minX + 3 * k, y: rect.minY + 7.6 * k,
-                                        width: 14 * k, height: 10.4 * k),
+            // 盒身 + 盖板 + 提手：一眼是「一柜子材料」，不是一个文件。
+            // 原来盖板是一根悬空横线，两端不接任何东西，上方还另飘一根短线，
+            // 三笔各不成形，并排时读成相机或者下载框。现在盖板两端各下折压住盒口、
+            // 提手做成开口朝下的 U 坐在盖板上，三笔连成一只带把手的柜子。
+            p.addRoundedRect(in: CGRect(x: rect.minX + 3.4 * k, y: rect.minY + 7.8 * k,
+                                        width: 13.2 * k, height: 10 * k),
                              cornerSize: CGSize(width: 2 * k, height: 2 * k))
-            p.move(to: pt(2.4, 4.2))
-            p.addLine(to: pt(17.6, 4.2))
-            p.move(to: pt(6.4, 1.6))
-            p.addLine(to: pt(13.6, 1.6))
+            // 盖板
+            p.move(to: pt(2.6, 5.0))
+            p.addLine(to: pt(17.4, 5.0))
+            // 两端下折，落到盒口上
+            p.move(to: pt(2.6, 5.0))
+            p.addLine(to: pt(2.6, 7.8))
+            p.move(to: pt(17.4, 5.0))
+            p.addLine(to: pt(17.4, 7.8))
+            // 提手：开口朝下，坐在盖板上
+            p.move(to: pt(7.2, 5.0))
+            p.addLine(to: pt(7.2, 2.4))
+            p.addLine(to: pt(12.8, 2.4))
+            p.addLine(to: pt(12.8, 5.0))
         }
         return p
     }
@@ -1318,8 +1368,9 @@ private struct RecorderCard: View {
             .padding(.top, 14)
             .background {
                 ZStack {
-                    // 底子还是那块纯黑。照片不再压在上面当背景，只当一层极淡的材质。
-                    yjDyn("060504", "1C1F24")
+                    // 底子：白天是那块纯黑，夜里换成「近黑 + 朱红顶光 + 底部反光」。
+                    // 照片不再压在上面当背景，只当一层极淡的材质。
+                    NightCardBackdrop()
 
                     // 照片只留 5%：整块卡的明暗微微起伏，能感觉到桌面上有点东西，
                     // 但认不出是什么 —— 一过 10% 就能看出纸和手，眼睛会去辨认它，
@@ -1880,13 +1931,17 @@ var body: some View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             // 24 点：照着参考稿那张白卡的圆角折过来的，卡片一大就往上加，就又不是它了。
-            RoundedRectangle(cornerRadius: 24)
-                .fill(yjDyn("060504", "1C1F24"))
+            // 和首页那张同一块底：夜里有顶光，白天仍是纯黑。
+            ZStack {
+                NightCardBackdrop()
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 24))
         )
         // 深色下页面本身就是近黑，卡不描一圈边就跟背景黏成一片。
+        // 描边从 7% 提到 9%，和首页那张对齐：同一种卡，厚度也得一样。
         .overlay(
             RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.34), radius: 18, x: 0, y: 8)
         .overlay(alignment: .topTrailing) {
@@ -3842,8 +3897,15 @@ struct EvidenceView: View {
             if let doc = state.doc, let first = pages.first {
                 // 预览要像「一张纸放在桌上」，不是一张白图挂在页面里。
                 ZStack {
+                    // 桌面：浅色仍是原来那道灰，夜里压一档到近黑并补一圈 7% 白描边 ——
+                    // 纸是白的，桌子越沉，这张纸越像自己浮在桌上；用原来那块偏蓝的
+                    // 2C3037 会跟白纸抢，纸的边反而糊掉。
                     RoundedRectangle(cornerRadius: YJRadius.card)
-                        .fill(Color.yjLine)
+                        .fill(yjDyn("E4E2DB", "16181B"))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: YJRadius.card)
+                                .strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
+                        )
 
                     // 预览必须锁浅色：这张纸交给对方、交给仲裁时是白的，
                     // 手机上开深色也不能预览成一张黑纸 —— 否则「所见」和「所发」不是一张。
