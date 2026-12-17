@@ -281,7 +281,10 @@ struct RootView: View {
                         insertion: .opacity.combined(with: .offset(y: 12)),
                         removal: .opacity
                     ))
-                    .animation(YJMotion.step, value: state.step)
+                    // 截图模式不挂转场：模拟器没窗口时渲染循环被降频，动画推进极慢，
+                    // 「uploading」那张就冻结在首页淡出的中间帧上（截图里只剩标题残影、
+                    // 内容一片空）。真机行为不变，只是截图时直接给终态。
+                    .animation(AppState.isShot ? nil : YJMotion.step, value: state.step)
                     .padding(.horizontal, 20)
                     .padding(.top, 6)
                     // 首页底下浮着一条动作条，内容得让开它，否则最后一行永远压在黑底上。
