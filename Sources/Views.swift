@@ -3861,6 +3861,69 @@ struct MissingRow: View {
 // MARK: - 证据页
 
 @MainActor
+/// 对方答应的那个日子，以及还剩几天。
+/// 只回答两件事：什么时候到期、到点会不会提醒你。别的都不写，
+/// 这一块的存在意义是「别把这事忘了」，不是又一段说明。
+private struct PromiseCard: View {
+    let due: Date
+    let who: String
+    let quote: String
+    @State private var notifyOn: Bool? = nil
+
+    private var left: Int { PromiseDue.daysLeft(to: due) }
+
+    private var headline: String {
+        if left > 0 { return "\(who)说 \(PromiseDue.text(due)) 前结清" }
+        if left == 0 { return "\(who)说的日子就是今天" }
+        return "\(who)说的日子已经过了 \(-left) 天"
+    }
+
+    private var trailing: String {
+        if left > 0 { return "还有 \(left) 天" }
+        if left == 0 { return "今天到期" }
+        return "已过 \(-left) 天"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(headline)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(Color.yjInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                Text(trailing)
+                    .font(.system(size: 12, weight: .medium))
+                    // 三天以内转朱红：倒计时走到这儿才开始有用，平时不该一直红着。
+                    .foregroundColor(left <= 3 ? Color.yjSeal : Color.yjMuted)
+                    .fixedSize()
+            }
+
+            if !quote.isEmpty {
+                Text("「\(quote)」")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Color.yjMuted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(notifyOn == true ? "到期前一天和当天早上各提醒一次"
+                                  : "通知没开，到点不会提醒")
+                .font(.system(size: 10.5))
+                .foregroundColor(Color.yjMuted)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.yjCard)
+        .clipShape(RoundedRectangle(cornerRadius: YJRadius.card))
+        .overlay(
+            RoundedRectangle(cornerRadius: YJRadius.card)
+                .strokeBorder(Color.yjLine, lineWidth: 1)
+        )
+        .task { notifyOn = await ReminderCenter.isAuthorized() }
+    }
+}
+
 struct EvidenceView: View {
     @ObservedObject var state: AppState
     @State private var pages: [[SheetBlock]] = []
@@ -3950,6 +4013,15 @@ struct EvidenceView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.bottom, 16)
+
+                // 「月底之前」这句话是整份材料里最该被记住的一句，但它藏在事实列表里，
+                // 到期那天不会有人翻回来。摆到这一页上，顺手给个倒计时。
+                if let due = doc.promiseDue {
+                    PromiseCard(due: due,
+                                who: doc.otherName,
+                                quote: doc.promiseFact?.quote ?? "")
+                        .padding(.bottom, 12)
+                }
 
                 if let audioURL = AudioImporter.fileURL(for: doc.audioFileName) {
                     ExportRow(icon: audioPlayer.playingCode == doc.code ? "pause.circle" : "play.circle",

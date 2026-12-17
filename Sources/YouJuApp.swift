@@ -1276,6 +1276,9 @@ final class AppState: ObservableObject {
             }
 
             try? EvidenceStore.shared.save(d)
+            // 对方答应过一个日子，就排一条提醒。示例数据不排 —— 提醒是要人信的，
+            // 拿演示对话弹一次「今天到期」会把这个功能本身变成噪音。
+            schedulePromiseReminder(d)
             // 顺手落一份到「文件」里。重装必清容器，等用户想起来再点备份，
             // 往往已经晚了 —— 那一次装包就整份没了。
             try? EvidenceStore.shared.autoBackup(d)
@@ -1463,8 +1466,21 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 对方答应过时间就排提醒；解析不出来（「等我有钱」「过几天」）就什么都不做。
+    /// 权限在这里才问：用户刚把材料做完，此刻「要不要到点提醒你」是句人话，
+    /// 而不是一开机就弹个不知道干嘛的系统框。
+    private func schedulePromiseReminder(_ d: EvidenceDoc) {
+        guard !d.isDemo, let due = d.promiseDue, let fact = d.promiseFact else { return }
+        Task {
+            guard await ReminderCenter.requestIfNeeded() else { return }
+            ReminderCenter.schedule(code: d.code, due: due, who: d.otherName, what: fact.quote)
+        }
+    }
+
     func delete(_ item: EvidenceDoc) {
         try? EvidenceStore.shared.delete(item)
+        // 材料没了，提醒也必须撤 —— 否则到点弹一句指向空记录的话。
+        ReminderCenter.cancel(code: item.code)
         // 回执跟着材料一起走。留着孤零零一张 .tsr，别人拿到手不知道该配哪份 PDF。
         StampStore.delete(code: item.code)
         history = EvidenceStore.shared.list()
