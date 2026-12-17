@@ -1,4 +1,10 @@
 name: YouJu
+# 本机转写用 Argmax 的 WhisperKit（Swift Package）。
+# 只引 WhisperKit 这一个 product：TTSKit 用不上；SpeakerKit 那个分人能力现在要商业授权，没引。
+packages:
+  ArgmaxOSS:
+    url: https://github.com/argmaxinc/argmax-oss-swift
+    from: "1.1.1"
 options:
   bundleIdPrefix: com.youju
   deploymentTarget:
@@ -15,6 +21,9 @@ targets:
       - sdk: Speech.framework
       # 应用锁用面容。不加这条链接，import LocalAuthentication 就过不去。
       - sdk: LocalAuthentication.framework
+      # 内置离线转写（iOS 16–25 的机器靠它，iOS 26 走系统 SpeechAnalyzer）。
+      - package: ArgmaxOSS
+        product: WhisperKit
     sources:
       - path: Sources
         # 源码备份（*.swift.bak*）不参与编译、也不许进包：ipa 里塞一份源码纯属送源码。

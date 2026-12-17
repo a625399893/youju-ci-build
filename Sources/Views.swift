@@ -5273,6 +5273,8 @@ struct SettingsSheet: View {
     @State private var key: String = BackendConfig.apiKey ?? ""
     @State private var hint: String = ""
     @State private var failed = false
+    // 内置模型下载进度。nil 表示没在下载，0…1 是当前进度。
+    @State private var modelProgress: Double? = nil
     // 反馈：一个可选输入框 + 两种发送方式（邮件、复制）
     @State private var note: String = ""
     @State private var feedbackHint: String = ""
@@ -5426,6 +5428,15 @@ struct SettingsSheet: View {
                             .foregroundColor(.yjMuted)
                             .font(.system(size: 12.5))
                     }
+                    if state.onDeviceReady {
+                        HStack {
+                            Text("用的引擎")
+                            Spacer()
+                            Text(state.localEngineTitle)
+                                .foregroundColor(.yjMuted)
+                                .font(.system(size: 12.5))
+                        }
+                    }
                     if !state.onDeviceReady {
                         Button("开启（系统会问一次「允许」）") {
                             Task { @MainActor in
@@ -5437,10 +5448,43 @@ struct SettingsSheet: View {
                             }
                         }
                     }
+                    // 够不到 iOS 26 的机器没有系统新模型，靠内置 Whisper 顶上。
+                    // 已经用上系统模型的不显示这行 —— 下 145MB 是白下。
+                    if !state.whisperReady && state.localEngine != .analyzer {
+                        Button {
+                            Task { @MainActor in
+                                modelProgress = 0
+                                do {
+                                    try await state.downloadWhisperModel { p in
+                                        Task { @MainActor in modelProgress = p }
+                                    }
+                                    modelProgress = nil
+                                    hint = "模型下好了，下次识别会用它"
+                                    failed = false
+                                } catch {
+                                    modelProgress = nil
+                                    hint = "模型没下成：\(error.localizedDescription)"
+                                    failed = true
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text(modelProgress == nil
+                                     ? "下载内置中文模型（约 \(WhisperModel.sizeText)）"
+                                     : "下载中 \(Int((modelProgress ?? 0) * 100))%")
+                                Spacer()
+                                if modelProgress != nil {
+                                    ProgressView(value: modelProgress ?? 0)
+                                        .frame(width: 74)
+                                }
+                            }
+                        }
+                        .disabled(modelProgress != nil)
+                    }
                 } header: {
                     Text("音频不出手机")
                 } footer: {
-                    Text("开启后，这条手机上就能跑系统自带的离线识别：音频不上传，也不需要网络。代价是分不清谁说的 —— 所有句子都记成同一个人；长录音要按录音时长慢慢跑。什么时候用手机、什么时候用电脑，由下面的「识别方式」定。")
+                    Text("开着的话，音频不上传、不需要网络也能出逐字稿，代价是分不清谁说的。iOS 26 的机器直接用系统新模型（长录音最稳，不用下东西）；更老的系统用内置 Whisper，第一次要先下 \(WhisperModel.sizeText) 的模型。什么时候用手机、什么时候用电脑，由下面的「识别方式」定。")
                 }
 
                 Section {

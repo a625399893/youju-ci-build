@@ -229,7 +229,7 @@ final class AppState: ObservableObject {
     /// 可没填服务端、手机自己能识别的时候，转写是真的、只是分不了人 ——
     /// 把这种情况也写成「示例」，等于告诉用户他在看假数据。
     var backendSummary: String {
-        let deviceOK = OnDeviceTranscriber.isUsable
+        let deviceOK = LocalSpeech.isUsable
 
         if let base = BackendConfig.baseURL {
             let host = base.host ?? base.absoluteString
@@ -246,7 +246,7 @@ final class AppState: ObservableObject {
     /// 设置页「当前状态」那一行用的短版。同一件事说两遍没意义，
     /// 那边空间只够十几个字，详细版留给诊断信息。
     var backendShort: String {
-        let deviceOK = OnDeviceTranscriber.isUsable
+        let deviceOK = LocalSpeech.isUsable
         if BackendConfig.baseURL != nil {
             return deviceOK ? "已连服务端 · 手机也能算" : "已连服务端"
         }
@@ -327,7 +327,7 @@ final class AppState: ObservableObject {
     private static func makeTranscriber() -> Transcribing {
         var server: Transcribing? = nil
         if let base = BackendConfig.baseURL { server = RemoteTranscriber(baseURL: base) }
-        let device: Transcribing? = OnDeviceTranscriber.isUsable ? OnDeviceTranscriber() : nil
+        let device: Transcribing? = LocalSpeech.make()
         let mode = RecognitionMode.current
 
         switch mode {
@@ -360,11 +360,29 @@ final class AppState: ObservableObject {
 
     /// 本机识别现在是开着的吗。设置页要照实显示，
     /// 用户以为「音频没出手机」但实际走的是服务端，那是我们在骗人。
-    var onDeviceReady: Bool { OnDeviceTranscriber.isUsable }
+    var onDeviceReady: Bool { LocalSpeech.isUsable }
+
+    /// 现在实际在用哪一档引擎。nil 表示一档都用不了。
+    var localEngine: LocalEngineKind? { LocalSpeech.kind }
+
+    /// 设置页那一行：把引擎名字摆出来，用户才知道自己拿到的是哪种稿子。
+    var localEngineTitle: String {
+        LocalSpeech.kind?.title ?? "还没有可用的"
+    }
+
+    /// 内置模型下没下。
+    var whisperReady: Bool { WhisperModel.isReady }
+
+    /// 下内置模型。进度回调在后台线程回来，这里是 async 的，让调用方切主线程更新界面。
+    func downloadWhisperModel(progress: @escaping (Double) -> Void) async throws {
+        _ = try await WhisperModel.download(progress: progress)
+        await WhisperHolder.shared.reset()
+        applyBackendConfig()
+    }
 
     /// 在设置页主动开启本机识别：这一步是系统授权，只能由用户点。
     func enableOnDevice() async {
-        _ = await OnDeviceTranscriber.requestAuthorization()
+        _ = await LocalSpeech.requestAuthorization()
         applyBackendConfig()
     }
 
@@ -1085,7 +1103,7 @@ final class AppState: ObservableObject {
         // 原来不需要这一步 —— 那时候没后端就只可能出示例，直接掐掉是对的。
         // 现在手机自己能转；权限没给过时 makeTranscriber 会装配成 Mock，
         // 于是出现「明明能转，却报没能力」。
-        if audio != nil, BackendConfig.baseURL == nil, !OnDeviceTranscriber.isUsable {
+        if audio != nil, BackendConfig.baseURL == nil, !LocalSpeech.isUsable {
             _ = await OnDeviceTranscriber.requestAuthorization()
             applyBackendConfig()
         }
