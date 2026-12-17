@@ -58,7 +58,7 @@ extension Color {
 private struct NightCardBackdrop: View {
     @Environment(\.colorScheme) private var scheme
     /// 顶光强度。首页与历史页同一档，改一处两处一起动。
-    var glow: Double = 0.18
+    var glow: Double = 0.17
 
     var body: some View {
         ZStack {
@@ -68,18 +68,21 @@ private struct NightCardBackdrop: View {
                     colors: [Color(UIColor(yjHex: "191516")), Color(UIColor(yjHex: "0A0A0B"))],
                     startPoint: .top, endPoint: .bottom)
 
-                // 顶光：椭圆中心压在上边缘外面，铺进卡里只让上半截亮起来，
-                // 边界落在卡内看不见的地方，不会露出一圈硬的渐变边。
+                // 顶光：椭圆中心压在上边缘外面，铺进卡里只让上半截亮起来。
+                // 半径收到 0.55 是关键：第一版给到 0.98，红光一路铺到卡底，
+                // 整块从「近黑」变成酒红（实测卡面到了 54,29,34），参考那套的
+                // 下半截本来是纯黑。现在光只在上半，下半回到近黑。
                 EllipticalGradient(
                     colors: [Color(UIColor(yjHex: "D93A57")).opacity(glow), Color(UIColor(yjHex: "D93A57")).opacity(0)],
-                    center: UnitPoint(x: 0.5, y: -0.12),
+                    center: UnitPoint(x: 0.5, y: -0.15),
                     startRadiusFraction: 0,
-                    endRadiusFraction: 0.98)
+                    endRadiusFraction: 0.55)
 
-                // 底部 7% 反光：纸上抬起来的那条边。
+                // 底部 5% 反光：纸上抬起来的那条边。原来 7% 加满铺的红，
+                // 下沿会浮出一层灰，把「近黑」又冲淡一次。
                 LinearGradient(
-                    colors: [Color.white.opacity(0), Color.white.opacity(0.07)],
-                    startPoint: UnitPoint(x: 0.5, y: 0.74),
+                    colors: [Color.white.opacity(0), Color.white.opacity(0.05)],
+                    startPoint: UnitPoint(x: 0.5, y: 0.78),
                     endPoint: .bottom)
             } else {
                 Color(UIColor(yjHex: "060504"))
