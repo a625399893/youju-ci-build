@@ -60,10 +60,30 @@ enum BackendConfig {
         set { UserDefaults.standard.set(newValue?.absoluteString, forKey: tsaKey) }
     }
 
+    private static let tsaUserKey = "yj.tsa.user"
+    private static let tsaPassKey = "yj.tsa.pass"
+
+    /// 有些 TSA 要开账号（国内几家都是），走 HTTP Basic 认证。
+    /// 账号名不是秘密，密码才要当秘密看，但两者都只存本机 UserDefaults —— 这台 App 没有自己的账号体系。
+    static var tsaUser: String? {
+        get { UserDefaults.standard.string(forKey: tsaUserKey).flatMap { $0.isEmpty ? nil : $0 } }
+        set { UserDefaults.standard.set(newValue, forKey: tsaUserKey) }
+    }
+
+    static var tsaPass: String? {
+        get { UserDefaults.standard.string(forKey: tsaPassKey).flatMap { $0.isEmpty ? nil : $0 } }
+        set { UserDefaults.standard.set(newValue, forKey: tsaPassKey) }
+    }
+
     @discardableResult
     static func configureTSA(_ address: String?) -> Bool {
         let trimmed = address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmed.isEmpty else { tsaURL = nil; return true }
+        guard !trimmed.isEmpty else {
+            tsaURL = nil
+            tsaUser = nil
+            tsaPass = nil
+            return true
+        }
         guard let url = URL(string: trimmed),
               url.scheme?.lowercased() == "https",
               url.host != nil else {

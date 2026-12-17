@@ -211,6 +211,8 @@ struct RootView: View {
     @ObservedObject private var lock = LockState.shared
     @State private var didBootLock = false
     @State private var showLockSuggest = false
+    /// 锁建议卡已经排上队，正在等开屏/引导撤场。
+    @State private var lockOfferPending = false
     /// 首页那条细提示。UserDefaults 不会发通知，所以拿一个局部布尔跟着刷。
     @State private var showLockTip = false
 
@@ -484,6 +486,10 @@ struct RootView: View {
                 offerLockAtLaunch()
             }
         }
+        // 开屏和引导都是全屏盖层，锁建议卡也是一张 sheet：谁先立谁就会被后来者顶掉。
+        // 所以卡不按秒数硬弹，而是等这两层都撤了再浮出来。
+        .onChange(of: state.showSplash) { _ in maybeOfferLock() }
+        .onChange(of: state.showIntro) { _ in maybeOfferLock() }
         // 提示卡：装完第一次打开问一次，之后再不打扰。
         .sheet(isPresented: $showLockSuggest) {
             LockSuggestionCard(
@@ -516,8 +522,20 @@ struct RootView: View {
     private func offerLockAtLaunch() {
         guard !AppLock.isEnabled, !AppLock.hasPrompted else { return }
         AppLock.hasPrompted = true
-        // 等首页立稳再浮上来，别和启动动画撞在一起。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        // 不在这里直接弹。第一次装完，开屏后面还压着三页引导，
+        // 按秒数硬弹的结果是卡正好砸在开屏转引导的那一下 —— 两张盖层互相顶，
+        // 用户看到的是「引导页闪出来又被抢走」。
+        lockOfferPending = true
+        maybeOfferLock()
+    }
+
+    /// 开屏、广告详情、引导都撤干净了才轮到锁建议卡。
+    private func maybeOfferLock() {
+        guard lockOfferPending else { return }
+        guard !state.showSplash, !state.showAdSheet, !state.showIntro else { return }
+        lockOfferPending = false
+        // 让首页的入场动画先落地，卡片浮上来时底下已经是稳的。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             showLockSuggest = true
         }
     }
@@ -5292,6 +5310,8 @@ struct SettingsSheet: View {
     // 时间戳地址：留空就是不做时间戳，界面不许暗示「已存证」
     @State private var tsa = BackendConfig.tsaURL?.absoluteString ?? ""
     @State private var tsaHint = ""
+    @State private var tsaUser = BackendConfig.tsaUser ?? ""
+    @State private var tsaPass = BackendConfig.tsaPass ?? ""
     // 应用锁：默认关。开关只是个入口，真正生效要先把码设出来。
     // 关掉要先验一次码 —— 不然谁拿到这台已解锁的手机，进来一拨就全看见了。
     @State private var lockOn = AppLock.isEnabled
@@ -5584,11 +5604,19 @@ struct SettingsSheet: View {
                         .onChange(of: tsa) { value in
                             tsaHint = saveTSA(value)
                         }
+                    // 国内 TSA 都开了账号。留空就是公开服务，不需要认证。
+                    TextField("账号（公开服务不用填）", text: $tsaUser)
+                        .foregroundStyle(Color.yjInk)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: tsaUser) { _ in saveTSACredentials() }
+                    SecureField("密码（公开服务不用填）", text: $tsaPass)
+                        .onChange(of: tsaPass) { _ in saveTSACredentials() }
                 } header: {
                     Text("第三方时间戳")
                 } footer: {
                     Text(tsaHint.isEmpty
-                         ? "留空就不盖。填了它，材料才算得上「一份第三方签过字的存在证明」：把 PDF 的 SHA-256 交给那个机构签一张回执，回执存成 .tsr，谁都能用 openssl 验。必须 https —— 明文 http 发不出去。免费公开服务能验通路，但中国司法上未必认，正式用要办国内 TSA 的账号。"
+                         ? "留空就不盖。填了它，材料才算得上「一份第三方签过字的存在证明」：把 PDF 的 SHA-256 交给那个机构签一张回执，回执存成 .tsr，谁都能用 openssl 验。必须 https —— 明文 http 发不出去。公开服务（如 timestamp.sectigo.com）不用账号就能验通路，但中国司法上未必认；正式用要办国内 TSA 的账号，填在下面两行。"
                          : tsaHint)
                 }
 
@@ -5832,6 +5860,12 @@ struct SettingsSheet: View {
     }
     /// 边输边存：这个地址不像后端地址，它不影响转写，写错也只是盖不上章。
     /// 但校验失败必须当场说，不能等用户点了盖章才发现存了个 http。
+    private func saveTSACredentials() {
+        let u = tsaUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        BackendConfig.tsaUser = u.isEmpty ? nil : u
+        BackendConfig.tsaPass = tsaPass.isEmpty ? nil : tsaPass
+    }
+
     private func saveTSA(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {

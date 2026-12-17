@@ -1538,7 +1538,12 @@ final class AppState: ObservableObject {
                 throw TimeStamping.Failure.malformed
             }
 
-            let stamp = try await TimeStamping.stamp(pdf: bytes, authority: tsa)
+            let stamp = try await TimeStamping.stamp(
+                pdf: bytes,
+                authority: tsa,
+                user: BackendConfig.tsaUser,
+                pass: BackendConfig.tsaPass
+            )
             let record = try StampStore.save(original: bytes, stamp: stamp, code: d.code)
 
             d.stamp = record

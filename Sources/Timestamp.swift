@@ -48,7 +48,7 @@ enum TimeStamping {
 
     // MARK: 入口
 
-    static func stamp(pdf: Data, authority: URL) async throws -> Stamp {
+    static func stamp(pdf: Data, authority: URL, user: String? = nil, pass: String? = nil) async throws -> Stamp {
         guard authority.scheme?.lowercased() == "https" else {
             throw Failure.insecure(authority.absoluteString)
         }
@@ -62,6 +62,12 @@ enum TimeStamping {
         req.timeoutInterval = 25
         req.setValue("application/timestamp-query", forHTTPHeaderField: "Content-Type")
         req.setValue("application/timestamp-reply", forHTTPHeaderField: "Accept")
+        // 国内 TSA 基本都要开账号，认证是 HTTP Basic。没填账号就不带这个头 ——
+        // 公开的免费服务（Sectigo 那类）看到 Authorization 反而会当成坏请求。
+        if let user, !user.isEmpty {
+            let pair = Data("\(user):\(pass ?? "")".utf8).base64EncodedString()
+            req.setValue("Basic \(pair)", forHTTPHeaderField: "Authorization")
+        }
         req.httpBody = body
 
         let data: Data
@@ -73,6 +79,11 @@ enum TimeStamping {
         }
 
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            // 401/403 基本只有一种原因：这家 TSA 要账号。直接说该去填哪儿，
+            // 别让人对着一个状态码猜。
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw Failure.rejected("这个时间戳服务器要账号密码（HTTP \(http.statusCode)）。到设置页的「第三方时间戳」填上账号和密码再盖。")
+            }
             throw Failure.rejected("HTTP \(http.statusCode)")
         }
 
