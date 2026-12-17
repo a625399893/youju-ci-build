@@ -69,11 +69,19 @@ jobs:
   build:
     name: Xcode 编译（模拟器，不签名）
     # 必须 Xcode 26 及以上：iOS 26 的 SpeechAnalyzer 只在新 SDK 里才有。
-    # macos-26 镜像默认装在 26.6，模拟器和真机两条构建都跟着升。
-    runs-on: macos-26
+    # 用 macos-15（成熟镜像，排队快），下面那步自己切到镜像里最新的 Xcode 26。
+    runs-on: macos-15
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+
+      - name: 切到 Xcode 26
+        run: |
+          set -e
+          LATEST=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST"; fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i "iphoneos" || true
 
       - name: 安装 XcodeGen
         run: brew install xcodegen
