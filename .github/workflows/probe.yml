@@ -1,0 +1,12 @@
+name: mac 池探针
+on:
+  workflow_dispatch:
+
+# 只回答一个问题：这台账户现在还能不能拿到 macOS 的免费实例。
+# 拿到 = 之前被取消是排队/瞬时问题；拿不到 = 配额到顶，等重置或升级。
+jobs:
+  probe:
+    runs-on: macos-14
+    timeout-minutes: 5
+    steps:
+      - run: echo ok && sw_vers

@@ -1,0 +1,322 @@
+name: iOS 编译验证
+
+# 没有 Mac 也能验编译：GitHub 的 macOS runner 帮你跑 xcodebuild。
+# push 之后在 Actions 页面看日志，报错带文件名和行号，照着改就行。
+#
+# 免费额度：公开仓库 2000 分钟/月，私有仓库 500 分钟/月。这个工程一次编译约 3-5 分钟。
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+# 回传结果要能推分支
+permissions:
+  contents: write
+
+jobs:
+  lint:
+    name: 静态自检（不需要 Mac）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Swift 静态检查
+        run: python3 tools/preflight.py
+      - name: 规则 key 一致性
+        run: python3 tools/check_rules.py
+      - name: 装服务端依赖
+        run: |
+          sudo apt-get update && sudo apt-get install -y poppler-utils
+          python3 -m pip install --quiet -r server/requirements.txt httpx
+      - name: 服务端全链路
+        run: python3 server/tests/test_contract.py
+      - name: 全场景演练
+        run: python3 server/tests/test_scenarios.py
+
+      # 结果回传：把状态和日志推到 ci-status 分支。
+      # 这台构建机没有 API token，看不到 Actions 页面，也下不了 artifact ——
+      # 推到分支里，git 拉下来就能读，失败原因、截图、ipa 都不会丢。
+      - name: 结果回传
+        if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB: lint
+          STATUS: ${{ job.status }}
+        run: |
+          set -e
+          {
+            echo "job=$JOB status=$STATUS"
+            echo "sha=$GITHUB_SHA"
+            echo "run=${{ github.run_id }}"
+            echo "at=$GITHUB_RUN_ATTEMPT $(date -u +%FT%TZ)"
+          } > "$GITHUB_WORKSPACE/report.txt"
+          cd "$(mktemp -d)"
+          git init -q -b "ci-$JOB" .
+          git config user.name youju-ci
+          git config user.email youju-ci@users.noreply.github.com
+          cp "$GITHUB_WORKSPACE/report.txt" .
+          for f in /tmp/build.log /tmp/archive.log; do
+            [ -f "$f" ] && cp "$f" "$(basename "$f")" || true
+          done
+          [ -f "$GITHUB_WORKSPACE/build/YouJu-unsigned.ipa" ] && cp "$GITHUB_WORKSPACE/build/YouJu-unsigned.ipa" . || true
+          git add -A
+          git commit -q -m "ci: $JOB $GITHUB_SHA" || true
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:ci-$JOB
+
+  build:
+    name: Xcode 编译（模拟器，不签名）
+    # 必须 Xcode 26 及以上：iOS 26 的 SpeechAnalyzer 只在新 SDK 里才有。
+    # 用 macos-15（成熟镜像，排队快），下面那步自己切到镜像里最新的 Xcode 26。
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 切到 Xcode 26
+        run: |
+          set -e
+          LATEST=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST"; fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i "iphoneos" || true
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 .xcodeproj
+        run: xcodegen generate
+
+      - name: xcodebuild
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project YouJu.xcodeproj \
+            -scheme YouJu \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee /tmp/build.log
+
+      - name: 把报错写进摘要
+        if: failure()
+        run: |
+          echo "### 编译报错（贴进对话就能改）" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|error " /tmp/build.log | head -50 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传完整日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: /tmp/build.log
+          retention-days: 7
+
+      - name: archive（真机 arm64，不签名）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project YouJu.xcodeproj \
+            -scheme YouJu \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/YouJu.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            archive 2>&1 | tee /tmp/archive.log
+
+      - name: 把 archive 报错写进摘要
+        if: failure()
+        run: |
+          echo "### 真机编译报错" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|error " /tmp/archive.log | head -50 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传 archive 日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-log
+          path: /tmp/archive.log
+          retention-days: 7
+
+      # 编译过了只说明语法对，说明不了「长什么样」。
+      # 模拟器可以不签名直接装 App，截图就是真实渲染结果 —— 不用买 Mac，也不用真机。
+      # 截图只是旁证，不是产物。挂在它上面会连带 ipa 一起丢 ——
+      # 之前那次 14 分钟的 job 就死在这一步，ipa 一步没走到。
+      - name: 装上模拟器并逐页截图
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          set -e
+          exec > >(tee -a /tmp/build.log) 2>&1
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "模拟器：$UDID"
+          [ -n "$UDID" ] || { echo "没有可用模拟器，跳过截图"; exit 0; }
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          APP="build/Build/Products/Debug-iphonesimulator/YouJu.app"
+          ls -d "$APP"
+          xcrun simctl install "$UDID" "$APP"
+          # 录音那一页要真开麦才看得到「已写多少字节」。模拟器没有输入设备，
+          # 但静音也照样编码落盘，文件大小会涨 —— 这就够验版式了。
+          xcrun simctl privacy "$UDID" grant microphone com.youju.app || true
+          mkdir -p shots
+          # 备份往返自测：系统打包 → 自己解包 → 逐字节比。
+          # 换包装新版本时全靠这条链把数据带回来，只验它能编译等于没验。
+          xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+          xcrun simctl launch "$UDID" com.youju.app -YJZipTest >/dev/null
+          sleep 8
+          # 版本提醒自测：远端 promo.json 里 update 那块的解析 + 比较器。
+          xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+          xcrun simctl launch "$UDID" com.youju.app -YJPromoTest >/dev/null
+          sleep 12
+          # 每页单独起一次：启动参数 YJShot 决定落在哪一页，截图要的是稳定画面
+          for shot in splash intro intro2 home updatecard setuphint homepending uploading pendingimport recordingdraft recordinglive importing transcript facts evidence history settings audiofiles lock passcheck delivery privacy; do
+            xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+            if [ "$shot" = "updatecard" ]; then
+              xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" -YJShotUpdateCard >/dev/null
+            else
+              xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
+            fi
+            sleep 9
+            xcrun simctl io "$UDID" screenshot "shots/$shot.png"
+            # 白屏兜底：png 小于 200KB 基本就是没画出东西，重来一次。
+            SIZE=$(stat -f%z "shots/$shot.png" 2>/dev/null || echo 0)
+            if [ "$SIZE" -lt 200000 ]; then
+              # 白屏有两种：首帧没画出来，或者进程压根没起来（simctl launch 偶尔空手而归）。
+              # 原地再截治不了第二种，得重新拉一次。
+              echo "$shot.png 只有 ${SIZE}B，重启后再截"
+              xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+              sleep 2
+              xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
+              sleep 10
+              xcrun simctl io "$UDID" screenshot "shots/$shot.png"
+            fi
+            echo "截了 $shot"
+          done
+          xcrun simctl terminate "$UDID" com.youju.app || true
+          # 深色那套是独立主题，只截浅色等于没验。切外观再走一遍，文件名带 dark- 前缀。
+          # 只截 8 页的时候，事实页、设置页、隐私页在深色下什么样一直是没人看过的：
+          # 这三页的卡片底、分隔线、说明字全是色板里的深色档，浅色验不出问题。
+          xcrun simctl ui "$UDID" appearance dark
+          for shot in intro intro2 home setuphint homepending uploading pendingimport recordingdraft importing transcript facts evidence history settings audiofiles lock passcheck delivery privacy; do
+            xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+            xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
+            sleep 9
+            xcrun simctl io "$UDID" screenshot "shots/dark-$shot.png"
+            # 白屏兜底：png 小于 200KB 基本就是没画出东西，重来一次。
+            SIZE=$(stat -f%z "shots/dark-$shot.png" 2>/dev/null || echo 0)
+            if [ "$SIZE" -lt 200000 ]; then
+              # 白屏有两种：首帧没画出来，或者进程压根没起来（simctl launch 偶尔空手而归）。
+              # 原地再截治不了第二种，得重新拉一次。
+              echo "dark-$shot.png 只有 ${SIZE}B，重启后再截"
+              xcrun simctl terminate "$UDID" com.youju.app >/dev/null 2>&1 || true
+              sleep 2
+              xcrun simctl launch "$UDID" com.youju.app -YJShot "$shot" >/dev/null
+              sleep 10
+              xcrun simctl io "$UDID" screenshot "shots/dark-$shot.png"
+            fi
+            echo "截了 dark-$shot"
+          done
+          xcrun simctl terminate "$UDID" com.youju.app || true
+          # 有页面截出来是黑的：黑屏要么是崩了，要么是压根没画出来。
+          # 日志和崩溃报告一起带回去，比在这猜快。
+          xcrun simctl spawn "$UDID" log show --last 20m --style compact \
+            --predicate 'process == "YouJu"' > shots/app.log 2>&1 || true
+          cp "$HOME"/Library/Logs/DiagnosticReports/YouJu* shots/ 2>/dev/null || true
+          ls -l shots
+
+      - name: 上传界面截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots
+          retention-days: 7
+
+      # 打 ipa 原来是一个独立的 macOS job，用 needs 串在编译后面。
+      # 免费账户的 macOS runner 一次只给一个实例，排队满 15 分钟就被系统取消，
+      # 报出来只有 cancelled、日志一个字都没有 —— 这件事踩过两次。
+      # 现在并进同一个 job：一次抢到实例，编译、截图、打包全在里面，不用再排第二队。
+      - name: 包成 ipa
+        run: |
+          set -e
+          APP="build/YouJu.xcarchive/Products/Applications/YouJu.app"
+          ls -d "$APP"
+          file "$APP/YouJu" || true
+          # 图标这件事编译器从不报错：actool 没跑、或 AppIcon 没被认，产出的 app 里就是没有图标，
+          # 要等装到手机上才看见一块白板。这里直接查产物。
+          echo '--- 图标产物 ---'
+          ls -l "$APP"/AppIcon* || true
+          if ! ls "$APP"/AppIcon* >/dev/null 2>&1; then
+            echo '::error::包里没有 AppIcon*，装上去会是白板图标'
+            exit 1
+          fi
+          if ! grep -q 'ASSETCATALOG_COMPILER_APPICON_NAME' project.yml; then
+            echo '::error::project.yml 没设 ASSETCATALOG_COMPILER_APPICON_NAME'
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$APP/Info.plist" >/dev/null 2>&1 || {
+            echo '::error::Info.plist 里没有 CFBundleIcons'; exit 1; }
+          mkdir -p build/Payload
+          rm -rf build/Payload/YouJu.app
+          cp -R "$APP" build/Payload/
+          cd build
+          rm -f YouJu-unsigned.ipa
+          zip -rq YouJu-unsigned.ipa Payload
+          unzip -l YouJu-unsigned.ipa | head -12
+          ls -lh YouJu-unsigned.ipa
+
+      - name: 上传 ipa
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: build/YouJu-unsigned.ipa
+          retention-days: 7
+
+      # 结果回传：把状态和日志推到 ci-status 分支。
+      # 这台构建机没有 API token，看不到 Actions 页面，也下不了 artifact ——
+      # 推到分支里，git 拉下来就能读，失败原因、截图、ipa 都不会丢。
+      - name: 结果回传
+        if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB: build
+          STATUS: ${{ job.status }}
+        run: |
+          set -e
+          {
+            echo "job=$JOB status=$STATUS"
+            echo "sha=$GITHUB_SHA"
+            echo "run=${{ github.run_id }}"
+            echo "at=$GITHUB_RUN_ATTEMPT $(date -u +%FT%TZ)"
+          } > "$GITHUB_WORKSPACE/report.txt"
+          cd "$(mktemp -d)"
+          git init -q -b "ci-$JOB" .
+          git config user.name youju-ci
+          git config user.email youju-ci@users.noreply.github.com
+          cp "$GITHUB_WORKSPACE/report.txt" .
+          for f in /tmp/build.log /tmp/archive.log; do
+            [ -f "$f" ] && cp "$f" "$(basename "$f")" || true
+          done
+          [ -f "$GITHUB_WORKSPACE/build/YouJu-unsigned.ipa" ] && cp "$GITHUB_WORKSPACE/build/YouJu-unsigned.ipa" . || true
+          # 模拟器截图以前只进 artifact，构建机没有 API token 下不了 artifact，等于白截。
+          # 原件跟着 ipa 一起推到分支，用 git 就能取。
+          if [ -d "$GITHUB_WORKSPACE/shots" ]; then
+            tar czf "$PWD/shots.tgz" -C "$GITHUB_WORKSPACE" shots
+            ls -lh shots.tgz
+          fi
+          git add -A
+          git commit -q -m "ci: $JOB $GITHUB_SHA" || true
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:ci-$JOB
+

@@ -1,0 +1,17 @@
+# 运行时数据
+server/data/
+server/**/__pycache__/
+server/tests/_tmp_data/
+*.pyc
+
+# Xcode 生成物
+*.xcodeproj/
+Info.plist
+build/
+DerivedData/
+
+# 系统
+.DS_Store
+
+# 本地备份
+*.bak-v*

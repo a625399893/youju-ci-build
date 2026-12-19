@@ -1,0 +1,15 @@
+# 上限卡在 0.117：再往上的版本默认挂了一个 telemetry 中间件，
+# 它在 ASGI 启动路径里调 get_logger(*args) 会 TypeError，
+# 表现是服务本身能跑、但契约测试一进请求就崩。等它修好再放开。
+fastapi>=0.110,<0.117
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+reportlab>=4.0
+fonttools>=4.40
+
+# 声纹分人（CAM++ 28MB，ONNX 运行时，不装 PyTorch）。
+sherpa-onnx>=2.0
+
+# 声纹和 VAD 都按 numpy 数组进出。sherpa-onnx 自己不声明这个依赖，
+# 干净虚拟环境里只装上面几个会 import numpy 失败，diar 直接起不来。
+numpy>=1.24
